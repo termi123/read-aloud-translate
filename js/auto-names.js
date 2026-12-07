@@ -59,7 +59,7 @@ var AutoNames = (function() {
     if (replace === false) return {texts: texts, state: state, changed: changed};
 
     // replacement list: full-name variants, plus the lone surname when only one character has it
-    var py = state.filter(function(e) {return e.kind !== "zh"});
+    var py = state.filter(function(e) {return e.kind !== "zh" && e.kind !== "user"});
     var surCount = {}; py.forEach(function(e) {surCount[e.surname] = (surCount[e.surname] || 0) + 1});
     var pairs = [];
     state.filter(function(e) {return e.kind === "zh" && e.aliases && e.vi}).forEach(function(e) {
@@ -151,7 +151,7 @@ var AutoNames = (function() {
     var out = [], changed = false;
     var zhs = state.filter(function(e) {return e.kind === "zh" && e.pinyin});
     state.forEach(function(e) {
-      if (e.kind === "zh") {out.push(e); return}
+      if (e.kind === "zh" || e.kind === "user") {out.push(e); return}
       var key = e.key || keyOf((e.variants[0] || ""));
       var owner = zhs.filter(function(z) {var k = keyOf(z.pinyin); return k.length >= 4 && lev1(k, key)})[0];
       if (!owner) {out.push(e); return}
@@ -165,6 +165,45 @@ var AutoNames = (function() {
     return {state: out, changed: changed};
   }
 
-  return {apply: apply, applySource: applySource, enrichPinyin: enrichPinyin, merge: merge, FEMALE: FEMALE, MALE: MALE};
+  // ---- replacements the user made while reading (popup edit mode): {kind: "user", key, variants: [from], vi: to} ----
+
+  /** whole-word, case-insensitive pattern for a selected text ("Bai Youxin" also matches "bai  youxin") */
+  function userPattern(from) {
+    var body = from.trim().split(/\s+/).map(function(w) {return w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}).join("\\s+");
+    return new RegExp("(?<![\\p{L}\\p{N}])" + body + "(?![\\p{L}\\p{N}])", "giu");
+  }
+
+  /** apply the user's replacements to translated texts, longest first */
+  function applyUser(texts, state) {
+    var rules = (state || []).filter(function(e) {return e.kind === "user" && e.vi && e.variants && e.variants[0]})
+      .sort(function(a, b) {return b.variants[0].length - a.variants[0].length});
+    if (!rules.length) return texts;
+    return texts.map(function(t) {
+      rules.forEach(function(e) {t = t.replace(userPattern(e.variants[0]), function() {return e.vi})});
+      return t;
+    });
+  }
+
+  /**
+   * Remember "from -> to". When `from` is the Vietnamese name already given to a character (or one of its
+   * spellings), that character is renamed, so later pages get the new name before translation; otherwise a
+   * "user" entry is added (or updated). Returns the new list.
+   */
+  function addUserReplacement(state, from, to) {
+    state = (state || []).slice();
+    var low = from.trim().toLowerCase(), hit = false;
+    state.forEach(function(e) {
+      if (e.kind === "user") return;
+      var names = [e.vi].concat(e.kind === "zh" ? (e.aliases || []) : (e.variants || []));
+      if (names.some(function(n) {return n && n.toLowerCase() === low})) {e.vi = to; hit = true}
+    });
+    var own = state.find(function(e) {return e.kind === "user" && e.key === low});
+    if (own) own.vi = to;
+    else if (!hit) state.push({kind: "user", key: low, variants: [from.trim()], vi: to, gender: "", role: "tự sửa khi đọc"});
+    return state;
+  }
+
+  return {apply: apply, applySource: applySource, enrichPinyin: enrichPinyin, merge: merge,
+    applyUser: applyUser, addUserReplacement: addUserReplacement, userPattern: userPattern, FEMALE: FEMALE, MALE: MALE};
 })();
 if (typeof module !== "undefined") module.exports = AutoNames;

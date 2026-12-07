@@ -27,8 +27,21 @@
     <i class="material-icons button-1" id="btnStop"><svg><use href="img/icons.svg#stop"/></svg></i>
     <i class="material-icons button-1" id="btnSettings"><svg><use href="img/icons.svg#settings"/></svg></i>
     <i class="material-icons button-1" id="btnForward"><svg><use href="img/icons.svg#fast_forward"/></svg></i>
+    <i class="material-icons button-1" id="btnEdit" title="Sửa tên trong bài: bôi đen chữ cần thay"><svg><use href="img/icons.svg#edit"/></svg></i>
+    <i class="material-icons button-1" id="btnClear" title="Xoá bản dịch và vị trí đọc đã lưu của trang này (lần sau dịch lại, đọc từ đầu)"><svg><use href="img/icons.svg#delete_outline"/></svg></i>
   </div>
+  <div id="edit-hint">Bôi đen tên cần thay (vd "Bai Youxin"), nhập tên mới rồi Áp dụng.</div>
   <div id="highlight">
+  </div>
+  <div id="replace-menu" hidden>
+    <label for="replace-from">Từ cần thay</label>
+    <input id="replace-from" type="text" spellcheck="false" autocomplete="off">
+    <label for="replace-to">Thay bằng</label>
+    <input id="replace-to" type="text" spellcheck="false" autocomplete="off">
+    <div class="replace-actions">
+      <button id="replace-cancel" type="button" class="btn">Huỷ</button>
+      <button id="replace-apply" type="button" class="btn replace-apply">Áp dụng</button>
+    </div>
   </div>
   <div id="reading-controls" hidden>
     <details id="playback-status" hidden>

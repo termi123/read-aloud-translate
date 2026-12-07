@@ -105,6 +105,7 @@
       "js/zh-names.js",
       "js/auto-names.js",
       "js/translate.js",
+      "js/page-store.js",
       "js/document.js",
       "js/reader-manager.js",
       "js/events.js"

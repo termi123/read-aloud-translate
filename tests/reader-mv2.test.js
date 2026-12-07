@@ -174,7 +174,9 @@ function documentFixture({sourceReady = Promise.resolve({lang: 'en', detectedLan
     console: {log() {}}, brapi: {storage: {local: {set: async () => {}}}},
     getSettings: async () => ({}), defaults: {rate: 1, pitch: 1, volume: 1}, config: {langMap: {}},
     truncateRepeatedChars: text => text, getSpeechVoice: () => voiceReady,
-    Speech: function() {this.play = () => calls.push('play'); this.stop = () => calls.push('stop')},
+    Speech: function() {this.play = () => calls.push('play'); this.stop = () => calls.push('stop'); this.getInfo = () => ({texts: [], position: {index: 0}})},
+    setInterval: () => 0, clearInterval: () => {},
+    PageStore: {get: async () => null, savePosition: async () => {}, clearPosition: async () => {}, getTranslation: async () => null, saveTranslation: async () => {}},
   })
   vm.runInContext(documentScript.slice(documentScript.indexOf('function Doc(')), context)
   return {doc: new context.Doc(source, () => {}), calls}

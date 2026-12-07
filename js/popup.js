@@ -20,6 +20,25 @@ $(function() {
   $("#decrease-window-size").click(changeWindowSize.bind(null, -1));
   $("#increase-window-size").click(changeWindowSize.bind(null, +1));
   $("#toggle-dark-mode").click(toggleDarkMode);
+  $("#btnEdit").click(() => setEditMode(!editMode));
+  $("#btnClear").click(onClearPage);
+  $("#replace-apply").click(applyReplace);
+  $("#replace-cancel").click(hideReplaceMenu);
+  // selectionchange covers mouse drags that end outside the text and the handles of touch screens;
+  // while a mouse button is held the menu waits for its release
+  const listen = (target, type, fn) => target && target.addEventListener && target.addEventListener(type, fn)
+  listen(document, "selectionchange", () => {
+    clearTimeout(selectionTimer)
+    selectionTimer = setTimeout(onTextSelected, mouseHeld ? 0 : 400)
+  })
+  listen(document, "mousedown", e => {if (e.button == 0) mouseHeld = true})
+  listen(document, "mouseup", () => {if (mouseHeld) {mouseHeld = false; onTextSelected()}})
+  for (const id of ["replace-from", "replace-to"]) {
+    listen(document.getElementById(id), "keydown", e => {
+      if (e.key == "Enter") applyReplace()
+      else if (e.key == "Escape") hideReplaceMenu()
+    })
+  }
   for (const [id, key] of [
     ["decrease-font-size", "smaller_text"],
     ["increase-font-size", "larger_text"],
@@ -176,6 +195,9 @@ function updateButtons() {
     $("#btnPause").toggle(state == "PLAYING");
     $("#btnStop").toggle(state == "PAUSED" || state == "PLAYING" || state == "LOADING");
     $("#btnForward, #btnRewind").toggle(state == "PLAYING" || state == "PAUSED");
+    $("#btnEdit").toggle(state == "PLAYING" || state == "PAUSED" || editMode);
+    updateClearButton(state);
+    if (state == "STOPPED" && editMode) {pausedForEdit = false; setEditMode(false)}
 
     if ((showHighlighting == 1 || showHighlighting == 2) && (state == "LOADING" || state == "PAUSED" || state == "PLAYING") && speech) {
       $("body").addClass("has-highlight")
@@ -300,7 +322,88 @@ function onRewind() {
 }
 
 function onSeek(n) {
+  if (editMode) return    // in edit mode a click selects text instead
   bgPageInvoke("seek", [n])
+    .catch(handleError)
+}
+
+// ---- edit mode: select a word or a few words ("Bai Youxin") and replace them everywhere ----------
+let editMode = false, pausedForEdit = false, editSelection = null, selectionTimer = null, mouseHeld = false
+const isTouch = typeof matchMedia == "function" && matchMedia("(pointer: coarse)").matches
+
+function setEditMode(on) {
+  editMode = on
+  $("body").toggleClass("edit-mode", on)
+  hideReplaceMenu()
+  if (on) {
+    // stop the text from moving while words are selected
+    bgPageInvoke("getPlaybackState")
+      .then(state => {
+        if (state == "PLAYING" || state == "LOADING") {pausedForEdit = true; return bgPageInvoke("pause")}
+      })
+      .then(updateButtons)
+      .catch(handleError)
+  }
+  else {
+    window.getSelection().removeAllRanges()
+    if (pausedForEdit) {pausedForEdit = false; onPlay()}
+  }
+}
+
+function onTextSelected() {
+  if (!editMode || mouseHeld) return
+  const sel = window.getSelection()
+  if (!sel || !sel.rangeCount) return
+  const text = sel.toString().replace(/\s+/g, " ").trim()
+  const range = sel.getRangeAt(0)
+  const box = document.getElementById("highlight")
+  // focus moving into the menu also changes the selection: only selections in the text count
+  if (!text || text.length > 80 || !box.contains(range.startContainer)) return
+  // which text (span) the selection starts in: reading resumes there
+  let node = range.startContainer
+  while (node && node.parentNode !== box) node = node.parentNode
+  const index = Math.max(0, Array.prototype.indexOf.call(box.children, node))
+  const menuOpen = !$("#replace-menu").prop("hidden")
+  const fromInput = $("#replace-from"), toInput = $("#replace-to")
+  // the menu follows the selection (touch handles being dragged) until the user types in it
+  if (menuOpen && editSelection && fromInput.val() != editSelection.text) return
+  const sameTo = !menuOpen || toInput.val() == (editSelection && editSelection.text)
+  editSelection = {text, index}
+  fromInput.val(text)
+  if (sameTo) toInput.val(text)
+  if (!menuOpen) showReplaceMenu(range.getBoundingClientRect())
+}
+
+function showReplaceMenu(rect) {
+  const menu = $("#replace-menu")
+  menu.prop("hidden", false)
+  const w = menu.outerWidth(), h = menu.outerHeight()
+  let top = rect.bottom + 6
+  if (top + h > window.innerHeight - 4) top = Math.max(4, rect.top - h - 6)
+  const left = Math.min(Math.max(4, rect.left), window.innerWidth - w - 4)
+  menu.css({top, left})
+  // on a phone the keyboard would hide the selection handles: the user taps the field when ready
+  if (!isTouch) $("#replace-to").trigger("focus").trigger("select")
+}
+
+function hideReplaceMenu() {
+  $("#replace-menu").prop("hidden", true)
+  editSelection = null
+}
+
+function applyReplace() {
+  const from = $("#replace-from").val().replace(/\s+/g, " ").trim()
+  const to = $("#replace-to").val().replace(/\s+/g, " ").trim()
+  if (!editSelection || !from || !to) return
+  if (to == from) return hideReplaceMenu()
+  const text = from, index = editSelection.index
+  hideReplaceMenu()
+  bgPageInvoke("replaceWord", [text, to, index])
+    .then(() => {
+      pausedForEdit = false    // reading goes on from the selected text
+      setEditMode(false)
+      return updateButtons()
+    })
     .catch(handleError)
 }
 
@@ -396,4 +499,22 @@ function updatePlaybackStatus(state, speech) {
     message("voice", voice),
     speech?.voiceLocation ? message("processing", message(speech.voiceLocation)) : null,
   ].filter(Boolean).join("\n"))
+}
+
+// "clear" button: forget the saved translation + reading position of this page only
+let clearCheck = null
+function updateClearButton(state) {
+  if (state == "PLAYING" || state == "PAUSED") return $("#btnClear").show()
+  if (state != "STOPPED") return $("#btnClear").hide()
+  if (clearCheck) return
+  clearCheck = bgPageInvoke("hasPageMemory")
+    .then(has => $("#btnClear").toggle(!!has), () => $("#btnClear").hide())
+    .finally(() => setTimeout(() => clearCheck = null, 2000))
+}
+
+function onClearPage() {
+  if (editMode) {pausedForEdit = false; setEditMode(false)}
+  bgPageInvoke("clearPageMemory")
+    .then(() => {$("#btnClear").hide(); return updateButtons()})
+    .catch(handleError)
 }

@@ -306,6 +306,9 @@ var handlers = {
   forward: forward,
   rewind: rewind,
   seek: seek,
+  replaceWord: replaceWord,
+  hasPageMemory: hasPageMemory,
+  clearPageMemory: clearPageMemory,
   reportIssue: reportIssue,
   authWavenet: authWavenet,
   ibmFetchVoices: function(apiKey, url) {
@@ -621,6 +624,32 @@ function forward() {
 function rewind() {
   if (activeDoc) return activeDoc.rewind();
   else return Promise.reject(new Error("Can't rewind, not active"));
+}
+
+// popup edit mode: remember "from -> to" in the list of names and apply it to the page being read
+function replaceWord(from, to, index) {
+  from = String(from || "").trim()
+  to = String(to || "").trim()
+  if (!from || !to) return Promise.reject(new Error("Nothing to replace"))
+  return getSettings(["nameMap"])
+    .then(function(settings) {return updateSettings({nameMap: AutoNames.addUserReplacement(settings.nameMap || [], from, to)})})
+    .then(function() {return activeDoc ? activeDoc.replaceWord(from, to, index) : null})
+}
+
+// popup "clear" button: forget the saved translation and reading position of the page being read (or shown)
+async function pageMemoryUrl() {
+  const tab = activeDoc && playingTabId != null ? await getTab(playingTabId).catch(() => null) : await getActiveTab()
+  return tab && tab.url
+}
+
+async function hasPageMemory() {
+  return !!await PageStore.get(await pageMemoryUrl())
+}
+
+async function clearPageMemory() {
+  const url = await pageMemoryUrl()
+  if (activeDoc) stop()   // otherwise reading would save the position again right away
+  return PageStore.remove(url)
 }
 
 function seek(n) {

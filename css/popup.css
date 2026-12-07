@@ -276,3 +276,47 @@ body:not(.is-popup) #highlight {
 body:not(.has-highlight) #toggle-reading-controls,
 body:not(.has-highlight) #toolbar { display: none; }
 body:not(.has-highlight) #playback-status summary { padding-right: 0; }
+
+/* edit mode: select words in the text being read and replace them everywhere */
+#btnEdit, #btnClear {
+  margin: 0 1px;
+  font-size: small;
+  vertical-align: text-bottom;
+}
+body.edit-mode #btnEdit {
+  border-style: inset;
+  background-color: #ffd54f;
+}
+#edit-hint {
+  display: none;
+  font-size: 12px;
+  color: #a06000;
+  margin-top: 4px;
+}
+body.edit-mode #edit-hint { display: block; }
+body.edit-mode #highlight { outline: 2px dashed #f0a000; user-select: text; -webkit-user-select: text; -webkit-touch-callout: default; }
+body.edit-mode #highlight span { cursor: text !important; }
+#replace-menu {
+  position: fixed;
+  z-index: 10;
+  width: 230px;
+  padding: 8px;
+  font-size: 13px;
+  background: #fff;
+  border: 1px solid #bbb;
+  border-radius: 6px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .25);
+}
+#replace-menu label { display: block; font-size: 12px; color: #666; margin: 0; }
+.dark-mode #replace-menu label { color: #aaa; }
+#replace-menu input {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 2px 0 6px;
+  padding: 4px 6px;
+  font-size: 14px;
+}
+.replace-actions { display: flex; gap: 6px; justify-content: flex-end; }
+.replace-apply { font-weight: 600; }
+.dark-mode #replace-menu { background: #2b2b2b; color: #ddd; border-color: #555; }
+.dark-mode #replace-menu input { background: #1e1e1e; color: #ddd; border: 1px solid #555; }

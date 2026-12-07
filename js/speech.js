@@ -31,6 +31,17 @@ function Speech(texts, options) {
     playbackState$.next("resumed")
   }
   this.gotoEnd = () => { navigationRevision++; cmd$.next({name: "gotoEnd"}) }
+  // start playing at text `index` (a sentence for engines that read the whole text and report sentences)
+  this.startAt = index => {
+    index = Math.max(0, index || 0)
+    if (engine.seek != null) {
+      if (enginePlaybackState) return this.seek(Math.min(index, enginePlaybackState.texts.length - 1))
+      pendingEngineSeek = index
+      playbackState$.next("resumed")
+    }
+    else this.seek(Math.min(index, Math.max(0, texts.length - 1)))
+  }
+  let pendingEngineSeek = null
 
   function pickEngine() {
     if (isPiperVoice(options.voice)) return piperTtsEngine;
@@ -177,6 +188,11 @@ function Speech(texts, options) {
               texts: event.sentenceStartIndicies.map((startIndex, i, arr) => texts[0].slice(startIndex, arr[i+1])),
               sentenceStartIndicies: event.sentenceStartIndicies,
               index: 0
+            }
+            if (pendingEngineSeek != null) {
+              const at = Math.min(pendingEngineSeek, enginePlaybackState.texts.length - 1)
+              pendingEngineSeek = null
+              if (at > 0) { navigationRevision++; engine.seek(at) }
             }
           } else if (engine.prefetch != null) {
             const nextIndex = playlist.getIndex() + 1

@@ -1,12 +1,16 @@
 /**
- * Per-page memory (storage.local, one key per URL): the translated text of each page index and the
- * reading position, so a chapter opened again is not translated again and reading goes on where it stopped.
- * Record: {time, pos: {page, index}, tr: {<pageIndex>: {h, texts}}}
+ * Per-page memory (storage.local), so a chapter opened again is not translated again and reading goes on
+ * where it stopped. Two keys per URL, so that saving the position (every sentence) never rewrites the
+ * translated text:
+ *   "page:<url>" = {time, tr: {<pageIndex>: {h, texts}}}   translation, written once per page
+ *   "pos:<url>"  = {page, index, time}                       reading position, a few bytes
+ * "pageStoreKeys" lists the URLs (as "page:<url>"), oldest first; only the last MAX_PAGES are kept.
  */
 var PageStore = (function() {
-  var MAX_PAGES = 200;            // URLs remembered; the oldest are dropped
+  var MAX_PAGES = 200;
   var INDEX_KEY = "pageStoreKeys";
-  var queue = Promise.resolve();  // one write at a time (position and translation saves overlap)
+  var queue = Promise.resolve();  // one write at a time
+  var indexCache = null;          // copy of the URL list, so checks need no storage read
 
   function storage() {return brapi.storage.local}
 
@@ -14,6 +18,7 @@ var PageStore = (function() {
     if (!url || !/^(https?|file):/i.test(url)) return null;   // text selections etc. are not pages
     return "page:" + url.split("#")[0];
   }
+  function posKeyOf(key) {return "pos:" + key.slice(5)}
 
   // short fingerprint of the source text + translation settings: a changed page is translated again
   function hash(texts, extra) {
@@ -22,80 +27,98 @@ var PageStore = (function() {
     return (h >>> 0).toString(36) + ":" + s.length;
   }
 
-  function get(url) {
-    var key = keyOf(url);
-    if (!key) return Promise.resolve(null);
-    return storage().get(key).then(function(r) {return r[key] || null});
-  }
-
   function serial(fn) {
     var p = queue.then(fn);
     queue = p.catch(function() {});
     return p;
   }
 
-  function update(url, fn) {
+  function getIndex() {
+    if (indexCache) return Promise.resolve(indexCache);
+    return storage().get(INDEX_KEY).then(function(r) {return indexCache = r[INDEX_KEY] || []});
+  }
+
+  // put `key` last in the URL list; drop the oldest URLs (both their keys)
+  function touch(key) {
+    return getIndex().then(function(keys) {
+      if (keys[keys.length - 1] == key) return;
+      keys = keys.filter(function(k) {return k != key});
+      keys.push(key);
+      var drop = keys.length > MAX_PAGES ? keys.splice(0, keys.length - MAX_PAGES) : [];
+      indexCache = keys;
+      return storage().set({[INDEX_KEY]: keys}).then(function() {
+        if (drop.length) return storage().remove(drop.concat(drop.map(posKeyOf)));
+      });
+    });
+  }
+
+  function has(url) {
+    var key = keyOf(url);
+    if (!key) return Promise.resolve(false);
+    return getIndex().then(function(keys) {return keys.indexOf(key) >= 0});
+  }
+
+  function getPosition(url) {
+    var key = keyOf(url);
+    if (!key) return Promise.resolve(null);
+    var pk = posKeyOf(key);
+    return storage().get(pk).then(function(r) {return r[pk] || null});
+  }
+
+  function getTranslation(url, page, h) {
+    var key = keyOf(url);
+    if (!key) return Promise.resolve(null);
+    return storage().get(key).then(function(r) {
+      var t = r[key] && r[key].tr && r[key].tr[page];
+      return t && t.h == h ? t.texts : null;
+    });
+  }
+
+  function saveTranslation(url, page, h, texts) {
     var key = keyOf(url);
     if (!key) return Promise.resolve();
     return serial(function() {
-      return storage().get([key, INDEX_KEY]).then(function(r) {
-        var rec = fn(r[key] || {tr: {}});
-        if (!rec) return;
+      return storage().get(key).then(function(r) {
+        var rec = r[key] || {tr: {}};
+        rec.tr = rec.tr || {};
+        rec.tr[page] = {h: h, texts: texts};
         rec.time = Date.now();
-        var keys = (r[INDEX_KEY] || []).filter(function(k) {return k != key});
-        keys.push(key);
-        var drop = keys.length > MAX_PAGES ? keys.splice(0, keys.length - MAX_PAGES) : [];
-        var items = {}; items[key] = rec; items[INDEX_KEY] = keys;
-        return storage().set(items).then(function() {if (drop.length) return storage().remove(drop)});
+        return storage().set({[key]: rec}).then(function() {return touch(key)});
       });
     });
+  }
+
+  // a few bytes, no read first: cheap enough to call at every sentence
+  function savePosition(url, page, index) {
+    var key = keyOf(url);
+    if (!key) return Promise.resolve();
+    return serial(function() {
+      return storage().set({[posKeyOf(key)]: {page: page, index: index, time: Date.now()}})
+        .then(function() {return touch(key)});
+    });
+  }
+
+  function clearPosition(url) {
+    var key = keyOf(url);
+    if (!key) return Promise.resolve();
+    return serial(function() {return storage().remove(posKeyOf(key))});
   }
 
   function remove(url) {
     var key = keyOf(url);
     if (!key) return Promise.resolve(false);
     return serial(function() {
-      return storage().get([key, INDEX_KEY]).then(function(r) {
-        var had = !!r[key];
-        return storage().remove(key)
-          .then(function() {return storage().set({[INDEX_KEY]: (r[INDEX_KEY] || []).filter(function(k) {return k != key})})})
+      return getIndex().then(function(keys) {
+        var had = keys.indexOf(key) >= 0;
+        indexCache = keys.filter(function(k) {return k != key});
+        return storage().remove([key, posKeyOf(key)])
+          .then(function() {return storage().set({[INDEX_KEY]: indexCache})})
           .then(function() {return had});
       });
     });
   }
 
-  function getTranslation(url, page, h) {
-    return get(url).then(function(rec) {
-      var t = rec && rec.tr && rec.tr[page];
-      return t && t.h == h ? t.texts : null;
-    });
-  }
-
-  function saveTranslation(url, page, h, texts) {
-    return update(url, function(rec) {
-      rec.tr = rec.tr || {};
-      rec.tr[page] = {h: h, texts: texts};
-      return rec;
-    });
-  }
-
-  function savePosition(url, page, index) {
-    return update(url, function(rec) {
-      if (rec.pos && rec.pos.page == page && rec.pos.index == index) return null;   // nothing new
-      rec.pos = {page: page, index: index};
-      return rec;
-    });
-  }
-
-  function clearPosition(url) {
-    return update(url, function(rec) {
-      if (!rec.pos) return null;
-      delete rec.pos;
-      return rec;
-    });
-  }
-
-  return {keyOf: keyOf, hash: hash, get: get, remove: remove, getTranslation: getTranslation,
+  return {keyOf: keyOf, hash: hash, has: has, getPosition: getPosition, remove: remove, getTranslation: getTranslation,
     saveTranslation: saveTranslation, savePosition: savePosition, clearPosition: clearPosition};
 })();
 if (typeof module !== "undefined") module.exports = PageStore;

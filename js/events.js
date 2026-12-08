@@ -314,10 +314,13 @@ var handlers = {
   ibmFetchVoices: function(apiKey, url) {
     return ibmWatsonTtsEngine.fetchVoices(apiKey, url);
   },
-  getSpeechInfo: function() {
+  // the popup asks twice a second: when it already has the texts (same textsVersion) they are not sent again
+  getSpeechInfo: function(knownTextsVersion) {
     return getActiveSpeech()
       .then(function(speech) {
-        return speech && speech.getInfo();
+        var info = speech && speech.getInfo();
+        if (info && knownTextsVersion && info.textsVersion == knownTextsVersion) return Object.assign({}, info, {texts: null});
+        return info;
       })
   },
   getPlaybackError: function() {
@@ -631,19 +634,23 @@ function replaceWord(from, to, index) {
   from = String(from || "").trim()
   to = String(to || "").trim()
   if (!from || !to) return Promise.reject(new Error("Nothing to replace"))
-  return getSettings(["nameMap"])
-    .then(function(settings) {return updateSettings({nameMap: AutoNames.addUserReplacement(settings.nameMap || [], from, to)})})
+  return getSettings(["nameRules"])
+    .then(function(settings) {return updateSettings({nameRules: UserNames.add(settings.nameRules, from, to)})})
     .then(function() {return activeDoc ? activeDoc.replaceWord(from, to, index) : null})
 }
 
 // popup "clear" button: forget the saved translation and reading position of the page being read (or shown)
 async function pageMemoryUrl() {
+  if (activeDoc) {
+    const url = await activeDoc.getPageUrl().catch(() => null)
+    if (url) return url
+  }
   const tab = activeDoc && playingTabId != null ? await getTab(playingTabId).catch(() => null) : await getActiveTab()
   return tab && tab.url
 }
 
 async function hasPageMemory() {
-  return !!await PageStore.get(await pageMemoryUrl())
+  return PageStore.has(await pageMemoryUrl())
 }
 
 async function clearPageMemory() {
@@ -782,3 +789,13 @@ function userGestureActivate() {
   audio.src = "data:audio/wav;base64,UklGRjIAAABXQVZFZm10IBIAAAABAAEAQB8AAEAfAAABAAgAAABmYWN0BAAAAAAAAABkYXRhAAAAAA==";
   audio.play();
 }
+
+// one-time move (08/12/2026, automatic names removed): the names replaced by hand become "nameRules";
+// the old list is kept as "nameMapOld" in case it is wanted again
+getSettings(["nameMap", "nameRules"])
+  .then(function(settings) {
+    if (!settings.nameMap) return
+    return updateSettings({nameRules: UserNames.fromOldNameMap(settings.nameMap, settings.nameRules), nameMapOld: settings.nameMap})
+      .then(function() {return brapi.storage.local.remove("nameMap")})
+  })
+  .catch(console.error)

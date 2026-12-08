@@ -113,7 +113,9 @@ $(function() {
           })
       }
     })
-  setInterval(updateButtons, 500);
+  // no polling while the popup is not visible (phone screen off, popup tab in the background)
+  setInterval(() => { if (!document.hidden) updateButtons() }, 500);
+  listen(document, "visibilitychange", () => { if (!document.hidden) updateButtons() });
 
   refreshSize();
 });
@@ -176,13 +178,16 @@ function createTabAndClosePopup(url) {
 
 
 function updateButtons() {
+    const shown = $("#highlight")
     return Promise.all([
-      getSettings(),
+      getSettings(["showHighlighting"]),
       bgPageInvoke("getPlaybackState"),
-      bgPageInvoke("getSpeechInfo"),
+      bgPageInvoke("getSpeechInfo", [shown.data("texts") ? shown.data("textsVersion") : null]),
       bgPageInvoke("getPlaybackError")
     ])
   .then(spread(function(settings, state, speech, playbackErr) {
+    // texts left out by the background: they are the ones already shown
+    if (speech && speech.texts == null) speech.texts = shown.data("texts") || []
     const showHighlighting = settings.showHighlighting != null ? Number(settings.showHighlighting) : defaults.showHighlighting
 
     if (playbackErr) handleError(playbackErr)
@@ -213,12 +218,13 @@ function updateButtons() {
 
 function updateHighlighting(speech) {
   var elem = $("#highlight");
-  if (!elem.data("texts")
+  if (elem.data("texts") === speech.texts) {}   // left out by the background: unchanged
+  else if (!elem.data("texts")
     || elem.data("texts").length != speech.texts.length
     || elem.data("texts").some((text,i) => text != speech.texts[i])
   ) {
     elem.css("direction", speech.isRTL ? "rtl" : "")
-      .data({texts: speech.texts, position: null})
+      .data({texts: speech.texts, textsVersion: speech.textsVersion, position: null})
       .empty()
     for (let i=0; i<speech.texts.length; i++) {
       makeSpan(speech.texts[i])
@@ -227,6 +233,7 @@ function updateHighlighting(speech) {
         .appendTo(elem)
      }
   }
+  else elem.data("textsVersion", speech.textsVersion)   // same texts in a new Speech
 
   const pos = speech.position
   if (!elem.data("position") || positionDiffers(elem.data("position"), pos)) {

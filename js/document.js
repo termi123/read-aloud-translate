@@ -499,13 +499,16 @@ function Doc(source, onEnd) {
   var activeSpeech;
   var pageUrl = null;
   var pageTexts = null;   // the page as it is read (translated), for replaceWord
-  var pageHash = null;    // PageStore fingerprint of the page being read (null = not translated)
   var resumeAt = null;    // {page, index} saved last time this URL was read
-  var saveTimer = setInterval(savePosition, 3000);
+  var lastSaved = null;    // "page:index" last written, to skip writes that change nothing
   var ready = Promise.resolve(source.getUri())
     .then(uri => { pageUrl = uri; return brapi.storage.local.set({lastUrl: uri}) })
     .then(function() {return source.ready})
-    .then(function(result) {info = result})
+    .then(function(result) {
+      info = result;
+      // tab.url can be hidden (no activeTab grant, e.g. Firefox Android): the content script knows the page URL
+      if (!pageUrl && info && info.url) pageUrl = info.url;
+    })
   var foundText;
 
   this.close = close;
@@ -518,11 +521,11 @@ function Doc(source, onEnd) {
   this.rewind = rewind;
   this.seek = seek;
   this.replaceWord = replaceWord;
+  this.getPageUrl = function() {return ready.then(function() {return pageUrl})};
 
   //method close
   function close() {
     savePosition();
-    clearInterval(saveTimer);
     closed = true;
     if (activeSpeech) {
       activeSpeech.stop();
@@ -540,13 +543,14 @@ function Doc(source, onEnd) {
         else {
           return source.getCurrentIndex()
             .then(function(index) {currentIndex = index})
-            .then(function() {return PageStore.get(pageUrl).catch(function() {return null})})
-            .then(function(rec) {
+            .then(function() {return PageStore.getPosition(pageUrl).catch(function() {return null})})
+            .then(function(pos) {
               checkOpen();
               // go on where this page was left; a PDF opened again at its first page goes back to the saved page
-              if (rec && rec.pos && (rec.pos.page == currentIndex || currentIndex == 0)) {
-                currentIndex = rec.pos.page;
-                resumeAt = rec.pos;
+              if (pos && (pos.page == currentIndex || currentIndex == 0)) {
+                currentIndex = pos.page;
+                resumeAt = pos;
+                lastSaved = pos.page + ":" + pos.index;
               }
               return readCurrent();
             })
@@ -574,6 +578,7 @@ function Doc(source, onEnd) {
         }
         else {
           if (!foundText) throw new Error(JSON.stringify({code: "error_no_text"}))
+          lastSaved = null;
           PageStore.clearPosition(pageUrl).catch(console.error);   // finished: next time start from the top
           if (onEnd) onEnd()
         }
@@ -608,6 +613,8 @@ function Doc(source, onEnd) {
 
   function startSpeech(speech) {
     activeSpeech = speech;
+    // save at every new sentence/chunk (no timer: fewer wake-ups on phones)
+    activeSpeech.onPosition = function() {if (activeSpeech === speech) savePosition()};
     activeSpeech.onEnd = function(err) {
       if (closed || activeSpeech !== speech) return;
       if (err) {
@@ -630,9 +637,8 @@ function Doc(source, onEnd) {
       .then(function() {
         checkOpen();
         if (!activeSpeech || !pageTexts) throw new Error("Not reading");
-        var re = AutoNames.userPattern(from);
-        pageTexts = pageTexts.map(function(t) {return t.replace(re, function() {return to})});
-        if (pageHash) PageStore.saveTranslation(pageUrl, currentIndex, pageHash, pageTexts).catch(console.error);
+        // the saved translation stays as translated: the rule is applied to it whenever it is read
+        pageTexts = UserNames.apply(pageTexts, [{from: from, to: to}]);
         var old = activeSpeech;
         activeSpeech = null;
         old.onEnd = null;
@@ -652,39 +658,43 @@ function Doc(source, onEnd) {
 
   // the whole page is translated (in parallel requests) before it is shown and read; never rejects.
   // A page translated before (same URL, page and source text) comes from PageStore instead.
+  // Then the names the user replaced by hand (UserNames, storage "nameRules") are applied, translated or not.
   function preparePage(texts, page) {
     texts = texts.map(preprocess)
-    pageHash = null
-    return getSettings(["translateEnabled", "translateTarget", "translateSource", "translateEngine", "nameMap"])
+    return getSettings(["translateEnabled", "translateTarget", "translateSource", "translateEngine", "nameRules"])
       .then(function(settings) {
-        if (!settings.translateEnabled) return texts
-        var h = settingsHash(texts, settings)
-        function done(out) {
-          pageHash = h
-          info.translatedTo = settings.translateTarget || "vi"
-          info.detectedLang = info.translatedTo
-          return out
+        return translatePage(texts, page, settings)
+          .then(function(out) {return UserNames.apply(out, settings.nameRules)})
+      })
+  }
+
+  function translatePage(texts, page, settings) {
+    if (settings.translateEnabled === false) return Promise.resolve(texts)   // on unless turned off
+    var h = settingsHash(texts, settings)
+    function done(out) {
+      info.translatedTo = settings.translateTarget || "vi"
+      info.detectedLang = info.translatedTo
+      return out
+    }
+    return PageStore.getTranslation(pageUrl, page, h).catch(function() {return null})
+      .then(function(saved) {
+        if (saved && saved.length) {
+          prefetchNext(settings)
+          return done(saved)
         }
-        return PageStore.getTranslation(pageUrl, page, h).catch(function() {return null})
-          .then(function(saved) {
-            if (saved && saved.length) {
-              prefetchNext(settings)
-              return done(AutoNames.applyUser(saved, settings.nameMap))   // replacements made since then
-            }
-            return translator.translateTexts(texts, settings)
-              .then(function(res) {
-                prefetchNext(settings)
-                if (!res.translated) return texts
-                var out = res.texts.filter(function(t) {return t && t.trim()})
-                if (!out.length) return texts
-                PageStore.saveTranslation(pageUrl, page, h, out).catch(console.error)
-                return done(out)
-              })
+        return translator.translateTexts(texts, settings)
+          .then(function(res) {
+            prefetchNext(settings)
+            if (!res.translated) return texts
+            var out = res.texts.filter(function(t) {return t && t.trim()})
+            if (!out.length) return texts
+            PageStore.saveTranslation(pageUrl, page, h, out).catch(console.error)
+            return done(out)
           })
-          .catch(function(err) {
-            console.error("Translation failed, reading original text", err)
-            return texts
-          })
+      })
+      .catch(function(err) {
+        console.error("Translation failed, reading original text", err)
+        return texts
       })
   }
 
@@ -816,11 +826,16 @@ function Doc(source, onEnd) {
       })
   }
 
-  // remember where reading is (also called every few seconds, so closing the browser keeps it)
+  // remember where reading is: at every new sentence/chunk, pause, stop and close; nothing is written
+  // when the position has not changed
   function savePosition() {
     if (closed || !activeSpeech || !pageUrl || currentIndex == null) return;
     var pos = activeSpeech.getInfo().position;
-    if (pos && pos.index != null) PageStore.savePosition(pageUrl, currentIndex, pos.index).catch(console.error);
+    if (!pos || pos.index == null) return;
+    var now = currentIndex + ":" + pos.index;
+    if (now == lastSaved) return;
+    lastSaved = now;
+    PageStore.savePosition(pageUrl, currentIndex, pos.index).catch(console.error);
   }
 
   //method stop

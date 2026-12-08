@@ -42,6 +42,7 @@ function Speech(texts, options) {
     else this.seek(Math.min(index, Math.max(0, texts.length - 1)))
   }
   let pendingEngineSeek = null
+  const notifyPosition = () => { if (this.onPosition) try { this.onPosition() } catch (err) { console.error(err) } }
 
   function pickEngine() {
     if (isPiperVoice(options.voice)) return piperTtsEngine;
@@ -85,6 +86,8 @@ function Speech(texts, options) {
   function getInfo() {
     return {
       texts: enginePlaybackState ? enginePlaybackState.texts : texts,
+      // changes when `texts` does (a new Speech, or an engine that splits the text into sentences once it starts)
+      textsVersion: statusId + (enginePlaybackState ? ":e" : ":p") + (enginePlaybackState ? enginePlaybackState.texts : texts).length,
       position: {
         index: enginePlaybackState ? enginePlaybackState.index : playlist.getIndex()
       },
@@ -183,6 +186,7 @@ function Speech(texts, options) {
       isLoadingSubject.next(event.type == "load")
       switch (event.type) {
         case "start":
+          setTimeout(notifyPosition, 0)
           if (event.sentenceStartIndicies) {
             enginePlaybackState = {
               texts: event.sentenceStartIndicies.map((startIndex, i, arr) => texts[0].slice(startIndex, arr[i+1])),
@@ -211,6 +215,7 @@ function Speech(texts, options) {
         case "sentence":
           if (enginePlaybackState) {
             enginePlaybackState.index = enginePlaybackState.sentenceStartIndicies.indexOf(event.startIndex)
+            notifyPosition()
           }
           break
         case "end":

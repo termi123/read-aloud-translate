@@ -11,8 +11,7 @@
   <script src="js/jquery-3.7.1.min.js"></script>
   <script src="js/defaults.js"></script>
   <script src="js/tts-engines.js"></script>
-  <script src="js/name-detector.js"></script>
-  <script src="js/auto-names.js"></script>
+  <script src="js/user-names.js"></script>
   <script src="js/options.js"></script>
 </head>
 <body>
@@ -142,22 +141,16 @@
 
       <div class="translate-visible"><span>Tên nhân vật</span></div>
       <div class="translate-visible">
-        <small>Tự nhận diện tên (dạng pinyin) trong bản dịch và đổi thành tên Việt theo giới tính (nữ: Linh, Hương, Nhi…; nam: Dũng, Hùng, Quý…). Mỗi nhân vật giữ nguyên tên giữa các trang.</small><br>
-        <label><span>Ghi đè tên khi đọc: </span>
-          <select id="name-replace" class="form-control">
-            <option value="true">Bật</option>
-            <option value="false">Tắt (vẫn ghi nhận danh sách để kiểm tra)</option>
-          </select>
-        </label><br>
-        <button type="button" id="reset-names" class="btn btn-sm btn-light">Quên nhân vật đã nhớ (dùng khi sang truyện mới)</button>
-        <small id="reset-names-done"></small><br>
+        <small>Khi đang đọc, bấm ✏️ trên popup rồi bôi đen tên cần thay. Tên đã sửa được lưu lại và tự thay ở mọi trang đọc sau.</small><br>
         <button type="button" id="edit-names" class="btn btn-sm btn-light">Sửa danh sách tên</button>
+        <button type="button" id="reset-names" class="btn btn-sm btn-light">Xoá hết tên đã sửa</button>
+        <small id="reset-names-done"></small>
         <div id="names-editor" hidden>
           <table id="names-table">
-            <thead><tr><th>Tên gốc</th><th>Tên Việt</th><th>Giới tính</th><th>Nghề nghiệp</th><th></th></tr></thead>
+            <thead><tr><th>Từ cần thay</th><th>Thay bằng</th><th></th></tr></thead>
             <tbody id="names-rows"></tbody>
           </table>
-          <small id="names-empty">Chưa có nhân vật nào. Đọc một trang truyện đã bật dịch rồi quay lại.</small>
+          <small id="names-empty">Chưa có tên nào. Khi đang đọc, bấm ✏️ trên popup rồi bôi đen tên cần thay.</small>
         </div>
       </div>
     </div>

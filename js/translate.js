@@ -1,5 +1,5 @@
 /**
- * Free pre-translation + automatic character names (see auto-names.js).
+ * Free pre-translation (names the user replaced by hand are applied by document.js, see user-names.js).
  * Engines:  "gtx"  - Google's classic public endpoint (no key, stable, default)
  *           "html" - EXPERIMENTAL: the endpoint used by Google's web page translator ("translateHtml").
  *                    Paragraphs are sent as <a i=N> items so the model sees neighbouring paragraphs.
@@ -212,14 +212,6 @@ var translator = (function() {
   }
 
 
-  // ---- character names (unchanged): remembered in storage so a name stays the same between pages -----
-  function loadNames() {
-    return new Promise(function(f) {brapi.storage.local.get(["nameMap", "nameReplace"], f)}).catch(function() {return {}});
-  }
-  function saveNames(state) {
-    return new Promise(function(f) {brapi.storage.local.set({nameMap: state}, f)});
-  }
-
   /**
    * @param {string[]} texts
    * @param {{translateTarget?, translateSource?, translateEngine?}} settings
@@ -229,16 +221,6 @@ var translator = (function() {
     var tl = settings.translateTarget || "vi";
     var sl = settings.translateSource || "auto";
     var engineTag = (settings.translateEngine || "gtx") + "|";
-
-    // pass 1: Chinese names in the source text -> Vietnamese names, before the translator sees them
-    var names = await loadNames();
-    var replaceNames = names.nameReplace !== false;
-    var nameState = names.nameMap || [], nameChanged = false;
-    try {
-      var sr = AutoNames.applySource(texts, nameState, replaceNames);
-      texts = sr.texts; nameState = sr.state; nameChanged = sr.changed;
-    }
-    catch (err) {console.error("Auto names (source) failed", err)}
 
     // paragraphs must stay single-line for the newline-split trick; long ones are cut into pieces
     var pieces = [], owner = [];
@@ -275,20 +257,6 @@ var translator = (function() {
     var out = texts.map(function() {return ""});
     outPieces.forEach(function(p, i) {if (p) out[owner[i]] += (out[owner[i]] ? " " : "") + p});
 
-    if (anyTranslated) {
-      // pass 2 (fallback): names the translator left as pinyin
-      try {
-        if (await AutoNames.enrichPinyin(nameState, 20)) nameChanged = true;
-        var mg = AutoNames.merge(nameState);
-        nameState = mg.state; nameChanged = nameChanged || mg.changed;
-        var pr = AutoNames.apply(out, nameState, replaceNames);
-        out = pr.texts; nameState = pr.state; nameChanged = nameChanged || pr.changed;
-      }
-      catch (err) {console.error("Auto names (pinyin) failed", err)}
-    }
-    // what the user replaced while reading (popup edit mode), on the text as it is shown
-    if (anyTranslated) out = AutoNames.applyUser(out, nameState);
-    if (nameChanged) await saveNames(nameState);
     return {texts: out, translated: anyTranslated};
   }
 

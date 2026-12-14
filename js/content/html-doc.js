@@ -17,13 +17,14 @@ var readAloudDoc = new function() {
     //find blocks containing text
     var start = new Date();
     var textBlocks = findTextBlocks(50);
-    var countChars = textBlocks.reduce(function(sum, elem) {return sum + getInnerText(elem).length}, 0);
+    var countChars = textBlocks.reduce(function(sum, elem) {return sum + textWeight(getInnerText(elem))}, 0);
     console.log("Found", textBlocks.length, "blocks", countChars, "chars in", new Date()-start, "ms");
 
     if (countChars < 1000) {
       textBlocks = findTextBlocks(3);
-      var texts = textBlocks.map(getInnerText);
-      console.log("Using lower threshold, found", textBlocks.length, "blocks", texts.join("").length, "chars");
+      // the trimming below only looks at .length: give it the weighted length (see textWeight)
+      var texts = textBlocks.map(function(elem) {return {length: textWeight(getInnerText(elem))}});
+      console.log("Using lower threshold, found", textBlocks.length, "blocks", texts.reduce(function(sum, t) {return sum + t.length}, 0), "weighted chars");
 
       //trim the head and the tail
       var head, tail;
@@ -59,13 +60,22 @@ var readAloudDoc = new function() {
   function findTextBlocks(threshold) {
     var skipTags = "h1, h2, h3, h4, h5, h6, p, a[href], " + self.ignoreTags;
     var isTextNode = function(node) {
-      return node.nodeType == 3 && node.nodeValue.trim().length >= 3;
+      return node.nodeType == 3 && textWeight(node.nodeValue.trim()) >= 3;
     };
     var isParagraph = function(node) {
-      return node.nodeType == 1 && $(node).is("p:visible") && getInnerText(node).length >= threshold;
+      return node.nodeType == 1 && $(node).is("p:visible") && textWeight(getInnerText(node)) >= threshold;
     };
     var hasTextNodes = function(elem) {
-      return someChildNodes(elem, isTextNode) && getInnerText(elem).length >= threshold;
+      return someChildNodes(elem, isTextNode) && textWeight(getInnerText(elem)) >= threshold;
+    };
+    // a story written one line per element (<div>“嗯。”</div><div>…</div>): many short lines that together are a
+    // lot of text, so short dialogue lines are not left out one by one
+    var hasTextLines = function(elem) {
+      var childElems = $(elem).children(":not(" + skipTags + ")").filter(":visible").get();
+      if (childElems.length < 5) return false;
+      var lines = childElems.filter(function(child) {return someChildNodes(child, isTextNode)});
+      return lines.length >= 5 && lines.length >= childElems.length * 0.6
+        && textWeight(getInnerText(elem)) >= Math.max(threshold, 50) * 10;
     };
     var hasParagraphs = function(elem) {
       return someChildNodes(elem, isParagraph);
@@ -97,6 +107,7 @@ var readAloudDoc = new function() {
       else {
         if (hasTextNodes(this)) addBlock(this);
         else if (hasParagraphs(this)) addBlock(this, true);
+        else if (hasTextLines(this)) addBlock(this, true);
         else $(this).add(this.shadowRoot).children(":not(" + skipTags + ")").each(walk);
       }
     };
@@ -194,6 +205,13 @@ var readAloudDoc = new function() {
       child = child.nextSibling;
     }
     return false;
+  }
+
+  // text length for the thresholds above, which were made for alphabets: a Chinese, Japanese or Korean character
+  // says about as much as 3 letters, so a short line of dialogue still counts
+  function textWeight(text) {
+    var cjk = text.match(/[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af]/g);
+    return text.length + (cjk ? cjk.length * 2 : 0);
   }
 
   function flatten(array) {

@@ -63,6 +63,12 @@ File mới (nạp trước `document.js`, theo thứ tự): `user-names.js` → 
 - Mọi `storage.local.set` đều phát `storage.onChanged` (giá trị cũ + mới) tới mọi nơi đang nghe (background, popup, reader trong tab) → không ghi dữ liệu lớn theo nhịp đọc (xem PageStore).
 - `UserNames.apply` biên dịch regex một lần cho mỗi trang.
 
+## Lấy chữ từ trang (`js/content/html-doc.js`, logic Read Aloud gốc)
+
+- Chọn khối chữ theo độ dài: khối ≥ 50 "ký tự", dưới 1000 thì hạ ngưỡng 3 + cắt đầu/cuối lệch. Bỏ link, nav/aside/footer, nút, `aria-hidden`, `float:right`, `position:fixed`.
+- Sửa 14/12/2026: `textWeight()` tính chữ Hán/Nhật/Hàn = 3 ký tự (ngưỡng làm cho chữ cái Latin); `hasTextLines()` nhận khối có ≥ 5 dòng con, ≥ 60% dòng có chữ, tổng ≥ 500 (trang truyện viết mỗi câu một `<div>` từng bỏ sót câu thoại ngắn như “嗯。”). Đọc như multi-block (mỗi dòng một đoạn).
+- Không có setting; trang tiếng Anh/ trang thử cũ cho kết quả giống hệt bản trước.
+
 ## Lưu ý khi sửa
 
 - Nhánh `main` theo upstream; muốn cập nhật upstream thì thêm remote `https://github.com/Read-Aloud/read-aloud` (nhánh firefox) rồi rebase/merge `translate`.

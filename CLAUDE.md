@@ -69,6 +69,11 @@ File mới (nạp trước `document.js`, theo thứ tự): `user-names.js` → 
 - Sửa 14/12/2026: `textWeight()` tính chữ Hán/Nhật/Hàn = 3 ký tự (ngưỡng làm cho chữ cái Latin); `hasTextLines()` nhận khối có ≥ 5 dòng con, ≥ 60% dòng có chữ, tổng ≥ 500 (trang truyện viết mỗi câu một `<div>` từng bỏ sót câu thoại ngắn như “嗯。”). Đọc như multi-block (mỗi dòng một đoạn).
 - Không có setting; trang tiếng Anh/ trang thử cũ cho kết quả giống hệt bản trước.
 
+## Ký tự đặc biệt khi đọc (`stripSpokenSymbols`, cuối `js/speech.js`, 14/12/2026)
+
+- Áp dụng trong `makePlayback` (chỉ bản đưa cho giọng đọc; popup giữ chữ gốc). Giữ chữ, số, khoảng trắng, `. , ! ? ; : %` + dấu câu CJK, và `' - / : .` nằm giữa chữ/số; còn lại thành khoảng trắng.
+- `… ... — --` và ngoặc kép/ngoặc ngay sau một chữ thành dấu phẩy (ngừng ngắn). Giữ nguyên độ dài để offset câu của engine vẫn khớp. Test: `tests/spoken-symbols.test.js`.
+
 ## Lưu ý khi sửa
 
 - Nhánh `main` theo upstream; muốn cập nhật upstream thì thêm remote `https://github.com/Read-Aloud/read-aloud` (nhánh firefox) rồi rebase/merge `translate`.

@@ -288,6 +288,7 @@ function Speech(texts, options) {
 
 
   function makePlayback(text) {
+    text = stripSpokenSymbols(text)
     if (engine.stop != null) return makePlaybackLegacy(text)
     else return engine.speak(text, options, playbackState$)
   }
@@ -677,3 +678,34 @@ function createLiteralWordReplacer(rules) {
     return prefix + (key in lookup ? lookup[key] : source)
   })
 }
+
+// Voices read many symbols out by name ("dấu ngã", "ngoặc kép", "chấm chấm chấm") instead of pausing, so the copy
+// handed to the voice keeps only letters, digits, spaces and sentence punctuation (. , ! ? ; : and the CJK forms),
+// plus % and the joiners inside words and numbers (don't, 10:30, 3.5, 1/2, 5-7). Every other character becomes a
+// space; ellipses, dashes, and quotes or brackets right after a word become a comma (a pause). Each replacement has the same length, so the sentence
+// offsets the engines report still match the text the popup shows.
+function stripSpokenSymbols(text) {
+  const isWordChar = ch => /[\p{L}\p{M}\p{N}]/u.test(ch)
+  const isDigit = ch => /\p{N}/u.test(ch)
+  const isKept = ch => /[\p{L}\p{M}\p{N}\s.,!?;:%。，！？；：、]/u.test(ch)
+  text = text.replace(/\.{2,}|。{2,}|…+|[—–―]+|-{2,}/g, m => "," + " ".repeat(m.length - 1))
+  let out = ""
+  let lastSpoken = ""   // last non-space character the voice will read
+  for (const ch of text) {
+    const i = out.length, before = text.charAt(i - 1), after = text.charAt(i + ch.length)
+    let rep
+    if (isKept(ch)) rep = ch
+    else if (/['‘’\-]/.test(ch) && isWordChar(before) && isWordChar(after)) rep = ch
+    else if (ch == "/" && isDigit(before) && isDigit(after)) rep = ch
+    // a quote or bracket right after a word marks where speech or an aside starts or ends: pause there, so
+    // "“Đi thôi~” Tuấn nói" is not read as one run "Đi thôi Tuấn nói" (no pause added after . ! ? etc.)
+    else if (QUOTES_AND_BRACKETS.test(ch) && isWordChar(lastSpoken)) rep = ","
+    else rep = " ".repeat(ch.length)
+    out += rep
+    if (/\S/.test(rep)) lastSpoken = rep.charAt(rep.length - 1)
+  }
+  // an opening quote after a space leaves "hét ,Chạy": move the comma back onto the word (same length)
+  return out.replace(/ ,(?=[\p{L}\p{N}])/gu, ", ")
+}
+
+const QUOTES_AND_BRACKETS = /["“”„‟«»「」『』【】〈〉《》()（）\[\]{}'‘’]/

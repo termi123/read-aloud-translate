@@ -22,6 +22,7 @@ $(function() {
   $("#toggle-dark-mode").click(toggleDarkMode);
   $("#btnEdit").click(() => setEditMode(!editMode));
   $("#btnClear").click(onClearPage);
+  $("#btnRetryTranslate").click(onRetryTranslation);
   $("#replace-apply").click(applyReplace);
   $("#replace-cancel").click(hideReplaceMenu);
   // selectionchange covers mouse drags that end outside the text and the handles of touch screens;
@@ -183,9 +184,10 @@ function updateButtons() {
       getSettings(["showHighlighting"]),
       bgPageInvoke("getPlaybackState"),
       bgPageInvoke("getSpeechInfo", [shown.data("texts") ? shown.data("textsVersion") : null]),
-      bgPageInvoke("getPlaybackError")
+      bgPageInvoke("getPlaybackError"),
+      bgPageInvoke("getTranslateNote")
     ])
-  .then(spread(function(settings, state, speech, playbackErr) {
+  .then(spread(function(settings, state, speech, playbackErr, translateNote) {
     // texts left out by the background: they are the ones already shown
     if (speech && speech.texts == null) speech.texts = shown.data("texts") || []
     const showHighlighting = settings.showHighlighting != null ? Number(settings.showHighlighting) : defaults.showHighlighting
@@ -202,6 +204,7 @@ function updateButtons() {
     $("#btnForward, #btnRewind").toggle(state == "PLAYING" || state == "PAUSED");
     $("#btnEdit").toggle(state == "PLAYING" || state == "PAUSED" || editMode);
     updateClearButton(state);
+    updateTranslateNote(state, translateNote);
     if (state == "STOPPED" && editMode) {pausedForEdit = false; setEditMode(false)}
 
     if ((showHighlighting == 1 || showHighlighting == 2) && (state == "LOADING" || state == "PAUSED" || state == "PLAYING") && speech) {
@@ -214,6 +217,29 @@ function updateButtons() {
       $("#highlight").hide()
     }
   }))
+}
+
+// one line under the buttons: translating progress, or why the translation failed (full text in the tooltip)
+function updateTranslateNote(state, note) {
+  const elem = document.getElementById("translate-note")
+  if (!elem) return
+  const show = !!note && state != "STOPPED"
+  elem.hidden = !show
+  if (!show) return
+  const text = document.getElementById("translate-note-text")
+  if (text.textContent != note.text) {
+    text.textContent = note.text
+    text.title = note.text
+  }
+  elem.classList.toggle("error", !!note.isError)
+  document.getElementById("btnRetryTranslate").hidden = !note.isError
+}
+
+// "Thử lại": translate the page again; parts translated already come from the cache, only failed parts are sent
+function onRetryTranslation() {
+  const btn = document.getElementById("btnRetryTranslate")
+  btn.hidden = true
+  bgPageInvoke("retryTranslation").catch(handleError)
 }
 
 function updateHighlighting(speech) {

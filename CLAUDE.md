@@ -74,6 +74,14 @@ File mới (nạp trước `document.js`, theo thứ tự): `user-names.js` → 
 - Áp dụng trong `makePlayback` (chỉ bản đưa cho giọng đọc; popup giữ chữ gốc). Giữ chữ, số, khoảng trắng, `. , ! ? ; : %` + dấu câu CJK, và `' - / : .` nằm giữa chữ/số; còn lại thành khoảng trắng.
 - `… ... — --` và ngoặc kép/ngoặc ngay sau một chữ thành dấu phẩy (ngừng ngắn). Giữ nguyên độ dài để offset câu của engine vẫn khớp. Test: `tests/spoken-symbols.test.js`.
 
+## Dịch lỗi / chậm (15/12/2026)
+
+- Mọi request dịch có hạn 15 giây (`fetchWithTimeout`, `REQUEST_TIMEOUT`). gtx lỗi (hết giờ, mạng, 5xx) → thử translateHtml; hết giờ thì không thử lại cùng bộ dịch.
+- Lỗi theo từng phần: phần lỗi thử lại 1 lần sau khi các phần khác xong (chỉ khi có phần thành công); vẫn lỗi thì phần đó giữ bản gốc. Trang có phần lỗi KHÔNG lưu vào PageStore (lần sau dịch lại).
+- Popup hiện 1 dòng `#translate-note` (`getTranslateNote` → `translator.getNote()`): đang dịch x/y, đã dịch trong n giây, hoặc lỗi. Trường là `isError`, KHÔNG đặt tên `error` (bgPageInvoke coi reply có `error` là lỗi).
+- Nút "Thử lại" (`#btnRetryTranslate`, chỉ hiện khi lỗi) → `retryTranslation` → `Doc.retryTranslation()`: dịch lại `pageSource` (phần đã dịch lấy từ LRU cache, chỉ phần lỗi gửi request), thay Speech và đọc tiếp ở cùng tỉ lệ vị trí; dịch đủ thì lưu PageStore.
+- Test: `tests/translate-fallback.test.js`.
+
 ## Lưu ý khi sửa
 
 - Nhánh `main` theo upstream; muốn cập nhật upstream thì thêm remote `https://github.com/Read-Aloud/read-aloud` (nhánh firefox) rồi rebase/merge `translate`.

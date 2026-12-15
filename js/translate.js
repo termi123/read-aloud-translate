@@ -27,6 +27,25 @@ var translator = (function() {
     };
   }
 
+  // ---- request timeout: a request that hangs (weak phone signal) must not hold the page for minutes ----------
+  var REQUEST_TIMEOUT = 15000;
+  function fetchWithTimeout(url, options, label) {
+    var ctrl = new AbortController();
+    var timer = setTimeout(function() {ctrl.abort()}, REQUEST_TIMEOUT);
+    return fetch(url, Object.assign({}, options, {signal: ctrl.signal}))
+      .catch(function(err) {
+        if (ctrl.signal.aborted) throw Object.assign(new Error(label + ": hết thời gian chờ " + REQUEST_TIMEOUT / 1000 + " giây"), {timeout: true});
+        console.warn(label + " network error:", err.message);
+        throw Object.assign(new Error(label + ": lỗi mạng"), {network: true});
+      })
+      .finally(function() {clearTimeout(timer)});
+  }
+
+  // ---- status shown as one line in the popup (see getNote) --------------------------------------
+  // (not "error": a reply with an "error" field is treated as a failed call by bgPageInvoke)
+  var note = null;   // {text, isError, time}
+  function setNote(text, isError) {note = text ? {text: text, isError: !!isError, time: Date.now()} : null}
+
   // ---- shared request pool: the page and the PDF prefetch together never exceed maxParallel requests --
   var maxParallel = 4, running = 0, waiting = [];
   function pooled(fn) {
@@ -56,23 +75,24 @@ var translator = (function() {
       for (var attempt = 0; ; attempt++) {
         if (Date.now() < gtxBlockedUntil) throw Object.assign(new Error("gtx is blocked by Google for a while"), {blocked: true});
         try {
-          var res = await fetch(GTX, {
+          var res = await fetchWithTimeout(GTX, {
             method: "POST",
             headers: {"Content-Type": "application/x-www-form-urlencoded;charset=UTF-8"},
             body: body.toString(),
             redirect: "manual"
-          });
+          }, "gtx");
           // too many requests: Google answers 429, or redirects to its "sorry" (captcha) page
           if (res.status == 429 || res.status == 403 || res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) {
             gtxBlockedUntil = Date.now() + GTX_COOLDOWN;
             console.warn("gtx blocked by Google (" + res.status + "), using translateHtml for the next 10 minutes");
-            throw Object.assign(new Error("Translate server returns " + res.status), {status: res.status, blocked: true});
+            throw Object.assign(new Error("gtx: Google chặn tạm (" + (res.status || "chuyển hướng") + ")"), {status: res.status, blocked: true});
           }
-          if (!res.ok) throw Object.assign(new Error("Translate server returns " + res.status), {status: res.status});
+          if (!res.ok) throw Object.assign(new Error("gtx: máy chủ trả lỗi " + res.status), {status: res.status});
           return await res.json();
         }
         catch (err) {
-          if (err.blocked || attempt >= 2) throw err;
+          // a timeout already waited REQUEST_TIMEOUT: go to the other engine instead of waiting again
+          if (err.blocked || err.timeout || attempt >= 2) throw err;
           await new Promise(function(f) {setTimeout(f, (err.status == 429 ? 1500 : 400) * (attempt + 1))});
         }
       }
@@ -129,11 +149,14 @@ var translator = (function() {
   function getApiKey() {
     if (apiKey && Date.now() - apiKeyTime < 20 * 60 * 1000) return Promise.resolve(apiKey);
     if (!apiKeyPromise) {   // one download, however many groups ask at once
-      apiKeyPromise = fetch(keySource)
-        .then(function(res) {return res.text()})
+      apiKeyPromise = fetchWithTimeout(keySource, {}, "translateHtml (tải khoá)")
+        .then(function(res) {
+          if (!res.ok) throw new Error("translateHtml: tải khoá lỗi " + res.status);
+          return res.text();
+        })
         .then(function(js) {
           var m = js.match(/['"]x-goog-api-key['"]\s*:\s*['"](\w{39})['"]/i);
-          if (!m) throw new Error("translateHtml: api key not found");
+          if (!m) throw new Error("translateHtml: không tìm thấy khoá");
           apiKey = m[1]; apiKeyTime = Date.now();
           return apiKey;
         })
@@ -162,12 +185,12 @@ var translator = (function() {
     var key = await getApiKey();
     var html = "<pre>" + group.map(function(t, i) {return "<a i=" + i + ">" + escapeHtml(t) + "</a>"}).join("") + "</pre>";
     var json = await pooled(async function() {
-      var res = await fetch(htmlEndpoint, {
+      var res = await fetchWithTimeout(htmlEndpoint, {
         method: "POST",
         headers: {"Content-Type": "application/json+protobuf", "X-goog-api-key": key},
         body: JSON.stringify([[[html], sl, tl], "te"])
-      });
-      if (!res.ok) {apiKey = null; throw new Error("translateHtml: server returns " + res.status)}
+      }, "translateHtml");
+      if (!res.ok) {apiKey = null; throw new Error("translateHtml: máy chủ trả lỗi " + res.status)}
       return res.json();
     });
     var reply = json && json[0] && json[0][0];
@@ -195,6 +218,12 @@ var translator = (function() {
     catch (err) {
       // gtx blocked for this computer (too many requests): go on with the html engine
       if (err.blocked) return translateGroup(group, sl, tl, engine);
+      // timeout, network or server error: the other engine is the backup
+      if (Date.now() >= htmlDisabledUntil) {
+        console.warn("gtx failed, trying translateHtml:", err.message);
+        try {return await translateGroupHtml(group, sl, tl)}
+        catch (err2) {throw Object.assign(new Error(err.message + "; " + err2.message), {timeout: err.timeout || err2.timeout})}
+      }
       throw err;
     }
   }
@@ -241,8 +270,17 @@ var translator = (function() {
     var chunks = chunkTexts(todo.map(function(i) {return pieces[i]})).map(function(c) {
       return c.map(function(k) {return todo[k]});
     });
-    await Promise.all(chunks.map(async function(idxs) {
+    // A part that fails (after the retries and the other engine inside translateGroup) is tried once more after
+    // the others are done; one still failing is left in the original language and reported in `error`.
+    var startedAt = Date.now(), doneCount = 0, total = chunks.length;
+    function progress() {
+      if (total > 1 || Date.now() - startedAt > 3000) setNote("Đang dịch… " + doneCount + "/" + total + " phần (" + Math.round((Date.now() - startedAt) / 1000) + " giây)");
+    }
+    setNote(total ? null : "Dùng bản dịch đã có trong bộ nhớ");
+    var ticker = total ? setInterval(progress, 1000) : null;
+    async function runChunk(idxs) {
       var r = await translateGroup(idxs.map(function(i) {return pieces[i]}), sl, tl, settings.translateEngine);
+      doneCount++;
       if (r.lang === tl) {   // already in target language, keep as is
         idxs.forEach(function(i) {outPieces[i] = pieces[i]});
         return;
@@ -252,12 +290,41 @@ var translator = (function() {
         outPieces[i] = r.parts[k];
         cache.set(engineTag + sl + ">" + tl + ":" + pieces[i], r.parts[k]);
       });
-    }));
+    }
+    var lastError = null;
+    try {
+      var failed = [];
+      await Promise.all(chunks.map(function(idxs) {
+        return runChunk(idxs).catch(function(err) {lastError = err; failed.push(idxs)});
+      }));
+      // some parts worked: the failures were probably passing, try them once more (all failing: the network is down)
+      if (failed.length && failed.length < total) {
+        console.warn("Translation: " + failed.length + "/" + total + " parts failed, trying them again:", lastError && lastError.message);
+        await new Promise(function(f) {setTimeout(f, 1000)});
+        var again = failed; failed = [];
+        await Promise.all(again.map(function(idxs) {
+          return runChunk(idxs).catch(function(err) {lastError = err; failed.push(idxs)});
+        }));
+      }
+    }
+    finally {
+      if (ticker) clearInterval(ticker);
+    }
+
+    var failedCount = failed.length;
+    failed.forEach(function(idxs) {idxs.forEach(function(i) {outPieces[i] = pieces[i]})});   // original text
+    var error = failedCount ? (lastError && lastError.message || "lỗi không rõ") : null;
+    if (failedCount) {
+      setNote(failedCount == total
+        ? "Dịch lỗi (" + error + "): đọc bản gốc"
+        : "Dịch lỗi " + failedCount + "/" + total + " phần (" + error + "): phần đó đọc bản gốc", true);
+    }
+    else if (total) setNote("Đã dịch " + total + " phần trong " + Math.round((Date.now() - startedAt) / 1000) + " giây");
 
     var out = texts.map(function() {return ""});
     outPieces.forEach(function(p, i) {if (p) out[owner[i]] += (out[owner[i]] ? " " : "") + p});
 
-    return {texts: out, translated: anyTranslated};
+    return {texts: out, translated: anyTranslated, failed: failedCount, total: total, error: error};
   }
 
   return {
@@ -265,6 +332,9 @@ var translator = (function() {
     postGtx: postGtx,
     parseHtmlReply: parseHtmlReply,
     splitLong: splitLong,
+    getNote: function() {return note},
+    setRequestTimeout: function(ms) {REQUEST_TIMEOUT = ms},   // tests
+    setNote: setNote,
     cacheSize: function() {return cache.size}
   };
 })();

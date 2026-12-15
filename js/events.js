@@ -307,6 +307,9 @@ var handlers = {
   rewind: rewind,
   seek: seek,
   replaceWord: replaceWord,
+  retryTranslation: function() {
+    return activeDoc ? activeDoc.retryTranslation() : Promise.reject(new Error("Not reading"))
+  },
   hasPageMemory: hasPageMemory,
   clearPageMemory: clearPageMemory,
   reportIssue: reportIssue,
@@ -322,6 +325,10 @@ var handlers = {
         if (info && knownTextsVersion && info.textsVersion == knownTextsVersion) return Object.assign({}, info, {texts: null});
         return info;
       })
+  },
+  // one line about the last translation (progress, time taken, error), shown in the popup while reading
+  getTranslateNote: function() {
+    return typeof translator != "undefined" ? translator.getNote() : null
   },
   getPlaybackError: function() {
     try {

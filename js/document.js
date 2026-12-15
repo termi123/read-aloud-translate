@@ -499,6 +499,8 @@ function Doc(source, onEnd) {
   var activeSpeech;
   var pageUrl = null;
   var pageTexts = null;   // the page as it is read (translated), for replaceWord
+  var pageSource = null;  // {texts, page}: the same page before translation, for retryTranslation
+  var translateFailed = false;   // the page being read has parts left untranslated
   var resumeAt = null;    // {page, index} saved last time this URL was read
   var lastSaved = null;    // "page:index" last written, to skip writes that change nothing
   var ready = Promise.resolve(source.getUri())
@@ -521,6 +523,7 @@ function Doc(source, onEnd) {
   this.rewind = rewind;
   this.seek = seek;
   this.replaceWord = replaceWord;
+  this.retryTranslation = retryTranslation;
   this.getPageUrl = function() {return ready.then(function() {return pageUrl})};
 
   //method close
@@ -584,6 +587,7 @@ function Doc(source, onEnd) {
         }
       })
     function read(texts) {
+      pageSource = {texts: texts, page: currentIndex};
       return preparePage(texts, currentIndex)
         .then(function(t) {
           checkOpen();
@@ -652,6 +656,43 @@ function Doc(source, onEnd) {
       })
   }
 
+  function translateNote(text, error) {
+    if (typeof translator != "undefined") translator.setNote(text, error)
+  }
+
+  //method retryTranslation: translate the page being read again and go on reading it from about the same place.
+  //The parts translated last time come from the translator's cache, so only the failed parts are requested again.
+  function retryTranslation() {
+    var source0, speech0;
+    return ready
+      .then(function() {
+        checkOpen();
+        if (!activeSpeech || !pageSource) throw new Error("Not reading");
+        source0 = pageSource;
+        speech0 = activeSpeech;
+        translateNote("Đang dịch lại phần lỗi…");
+        return preparePage(source0.texts, source0.page);   // the old speech goes on reading meanwhile
+      })
+      .then(function(texts) {
+        checkOpen();
+        if (pageSource !== source0 || activeSpeech !== speech0) return;   // moved on to another page meanwhile
+        var oldInfo = speech0.getInfo();
+        var oldCount = oldInfo.texts.length || 1;
+        pageTexts = texts;
+        return getSpeech(texts).then(function(speech) {
+          checkOpen();
+          if (activeSpeech !== speech0) return;
+          // the new texts are cut differently: start at the same share of the page
+          var index = Math.min(Math.floor(oldInfo.position.index * speech.getInfo().texts.length / oldCount), speech.getInfo().texts.length - 1);
+          activeSpeech = null;
+          speech0.onEnd = null;
+          speech0.stop();
+          startSpeech(speech);
+          return speech.startAt(Math.max(0, index));
+        });
+      })
+  }
+
   function settingsHash(texts, settings) {
     return PageStore.hash(texts, [settings.translateTarget || "vi", settings.translateSource || "auto", settings.translateEngine || "gtx"].join("|"))
   }
@@ -669,7 +710,10 @@ function Doc(source, onEnd) {
   }
 
   function translatePage(texts, page, settings) {
-    if (settings.translateEnabled === false) return Promise.resolve(texts)   // on unless turned off
+    if (settings.translateEnabled === false) {   // on unless turned off
+      translateNote(null)
+      return Promise.resolve(texts)
+    }
     var h = settingsHash(texts, settings)
     function done(out) {
       info.translatedTo = settings.translateTarget || "vi"
@@ -679,6 +723,7 @@ function Doc(source, onEnd) {
     return PageStore.getTranslation(pageUrl, page, h).catch(function() {return null})
       .then(function(saved) {
         if (saved && saved.length) {
+          translateNote("Dùng bản dịch đã lưu của trang này")
           prefetchNext(settings)
           return done(saved)
         }
@@ -688,12 +733,14 @@ function Doc(source, onEnd) {
             if (!res.translated) return texts
             var out = res.texts.filter(function(t) {return t && t.trim()})
             if (!out.length) return texts
-            PageStore.saveTranslation(pageUrl, page, h, out).catch(console.error)
+            // a page with parts left untranslated is not saved: next time it is translated again
+            if (!res.failed) PageStore.saveTranslation(pageUrl, page, h, out).catch(console.error)
             return done(out)
           })
       })
       .catch(function(err) {
         console.error("Translation failed, reading original text", err)
+        translateNote("Dịch lỗi (" + (err && err.message || err) + "): đọc bản gốc", true)
         return texts
       })
   }

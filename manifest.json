@@ -52,7 +52,7 @@
     {
       "matches": ["http://*/*", "https://*/*"],
       "run_at": "document_idle",
-      "js": ["js/page-translate.js"]
+      "js": ["js/user-names.js", "js/page-translate.js"]
     },
     {
       "matches": [

@@ -86,6 +86,7 @@ File mới (nạp trước `document.js`, theo thứ tự): `user-names.js` → 
 
 - `js/page-translate.js` (content script mọi trang http/https, `document_idle`): sau khi tải xong ~0.8 s, đoán ngôn ngữ (`i18n.detectLanguage` + tỉ lệ chữ Hán); khác `translateTarget` thì hiện thanh (shadow DOM đóng, thẻ `read-aloud-page-translate`, class `no-read-aloud` để không bị đọc): Dịch / Luôn dịch web này / Không hỏi web này / ×. Dịch = thay `nodeValue` từng text node (giữ khoảng trắng đầu/cuối), lô 3000 ký tự, 2 lô song song; "Bản gốc"/"Bản dịch" đổi qua lại; lỗi → "Thử lại" chỉ gửi phần chưa dịch. Chạy một lần, không MutationObserver.
 - `js/page-translate-bg.js`: `registerMessageListener("pageTranslate")` gọi `translator.translateTexts` (cùng bộ dịch, timeout, dự phòng, cache); trả `untranslated` (chỉ số phần lỗi) và giữ nguyên dòng ghi chú dịch của popup.
+- Tên: bản dịch trên trang áp `nameRules` (UserNames, chung với phần đọc). Trang đã dịch: bôi đen (≤60 ký tự) → nút "✏️ Đổi tên" → ô "Thay «X» bằng" → thay ngay trên trang + `addName` lưu vào `nameRules` (nếu đang đọc đúng trang đó thì gọi `activeDoc.replaceWord` để giọng đọc đổi luôn). Content script nạp thêm `js/user-names.js`.
 - Lưu: `pageTranslateHosts = {host: "always"|"never"}`. Manifest thêm content script → khi cài/cập nhật Firefox hỏi quyền truy cập mọi trang.
 
 ## Lưu ý khi sửa

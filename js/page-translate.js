@@ -5,6 +5,10 @@
  * Self-contained: it only reads settings and asks the background (js/page-translate-bg.js) to translate, using the
  * same translator as reading aloud. It runs once per page load, with no observer left running.
  *
+ * Names: the translation comes back with the names the user replaced (storage "nameRules", shared with reading
+ * aloud). On a translated page, selecting a name shows "Đổi tên": the new name is saved to the same list and
+ * replaced on the page at once.
+ *
  * Settings (storage.local): pageTranslateHosts = {"host": "always" | "never"}, translateTarget (shared, default vi).
  */
 (function() {
@@ -86,9 +90,12 @@
       "button.main{background:#1a73e8;border-color:#1a73e8;color:#fff}" +
       "button.x{border:none;background:none;font-size:18px;padding:0 4px;color:#666}" +
       "a{color:#666;font-size:12px;cursor:pointer;text-decoration:underline}" +
+      "input.to{font:inherit;font-size:14px;padding:4px 6px;border:1px solid #bbb;border-radius:6px;flex:1 1 120px;min-width:0}" +
+      ".pill{position:fixed;pointer-events:auto;background:#1a73e8;border-color:#1a73e8;color:#fff;box-shadow:0 2px 8px rgba(0,0,0,.25)}" +
       "[hidden]{display:none!important}" +
       "@media (prefers-color-scheme:dark){.bar{background:#2b2b2b;color:#eee;border-color:#555}" +
-      "button{background:#3a3a3a;color:#eee;border-color:#555}.text.error{color:#ef9a9a}a,button.x{color:#aaa}}" +
+      "button{background:#3a3a3a;color:#eee;border-color:#555}.text.error{color:#ef9a9a}a,button.x{color:#aaa}" +
+      "input.to{background:#3a3a3a;color:#eee;border-color:#555}.pill,button.main{background:#1a73e8;color:#fff}}" +
       "</style>" +
       "<div class='bar'>" +
       "<span class='text'></span>" +
@@ -97,10 +104,21 @@
       "<button data-do='retry' hidden>Thử lại</button>" +
       "<button data-do='original' hidden>Bản gốc</button>" +
       "<button data-do='again' hidden>Bản dịch</button>" +
+      "<input class='to' type='text' spellcheck='false' autocomplete='off' hidden>" +
+      "<button class='main' data-do='apply' hidden>Áp dụng</button>" +
+      "<button data-do='cancel' hidden>Huỷ</button>" +
       "<a data-do='never'>Không hỏi web này</a>" +
       "<button class='x' data-do='close' title='Đóng'>×</button>" +
-      "</div>";
-    bar = {el: el, root: root, text: root.querySelector(".text")};
+      "</div>" +
+      "<button class='pill' data-do='rename' hidden>✏️ Đổi tên</button>";
+    bar = {el: el, root: root, box: root.querySelector(".bar"), text: root.querySelector(".text"),
+      input: root.querySelector("input.to"), pill: root.querySelector(".pill")};
+    // keep the page's selection when the "Đổi tên" pill is pressed
+    bar.pill.addEventListener("mousedown", function(event) {event.preventDefault()});
+    bar.input.addEventListener("keydown", function(event) {
+      if (event.key == "Enter") onAction("apply");
+      else if (event.key == "Escape") onAction("cancel");
+    });
     setText("Trang này là " + languageName(lang) + ". Dịch sang " + languageName(target) + "?");
     root.addEventListener("click", function(event) {
       var what = event.target && event.target.getAttribute && event.target.getAttribute("data-do");
@@ -116,10 +134,11 @@
   }
 
   function showButtons(names) {
-    bar.root.querySelectorAll("[data-do]").forEach(function(b) {
+    bar.root.querySelectorAll(".bar [data-do]").forEach(function(b) {
       var name = b.getAttribute("data-do");
       if (name != "close") b.hidden = names.indexOf(name) < 0;
     });
+    bar.input.hidden = names.indexOf("apply") < 0;
   }
 
   function onAction(what) {
@@ -129,7 +148,82 @@
     else if (what == "original") showOriginal();
     else if (what == "again") showTranslation();
     else if (what == "never") {saveChoice("never"); bar.el.remove()}
-    else if (what == "close") bar.el.remove();
+    else if (what == "close") {
+      if (state == "translated" || state == "failed") bar.box.hidden = true;   // renaming still works
+      else bar.el.remove();
+    }
+    else if (what == "rename") startRename();
+    else if (what == "apply") applyRename();
+    else if (what == "cancel") endRename();
+  }
+
+  // ---- replacing a name selected on the translated page ------------------------------------------------
+  var renameFrom = null, selectionTimer = null, afterRename = null;
+
+  function watchSelection() {
+    if (watchSelection.on) return;
+    watchSelection.on = true;
+    document.addEventListener("selectionchange", function() {
+      clearTimeout(selectionTimer);
+      selectionTimer = setTimeout(onSelection, 300);
+    });
+  }
+
+  function onSelection() {
+    if (state != "translated" || renameFrom != null) return bar.pill.hidden = true;
+    var sel = document.getSelection();
+    var text = sel && sel.rangeCount ? sel.toString().replace(/\s+/g, " ").trim() : "";
+    if (!text || text.length > 60 || !/\p{L}/u.test(text) || (sel.anchorNode && bar.el.contains(sel.anchorNode))) return bar.pill.hidden = true;
+    var rect = sel.getRangeAt(0).getBoundingClientRect();
+    bar.pill.dataset.from = text;
+    bar.pill.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - 120)) + "px";
+    bar.pill.style.top = Math.min(rect.bottom + 8, window.innerHeight - 44) + "px";
+    bar.pill.hidden = false;
+  }
+
+  function startRename() {
+    renameFrom = bar.pill.dataset.from;
+    bar.pill.hidden = true;
+    if (!renameFrom) return;
+    clearTimeout(afterRename);
+    bar.box.hidden = false;
+    setText("Thay «" + renameFrom + "» bằng:");
+    showButtons(["apply", "cancel"]);
+    bar.input.value = "";
+    bar.input.focus();
+  }
+
+  function applyRename() {
+    var from = renameFrom, to = bar.input.value.trim();
+    if (!from || !to) return bar.input.focus();
+    var rule = [{from: from, to: to}], count = 0;
+    nodes.forEach(function(item) {
+      if (item.translated == null) return;
+      var out = UserNames.apply([item.translated], rule)[0];
+      if (out != item.translated) {
+        count += (item.translated.match(UserNames.pattern(from)) || []).length;
+        item.translated = out;
+        if (state == "translated") item.node.nodeValue = out;
+      }
+    });
+    browser.runtime.sendMessage({dest: "pageTranslate", method: "addName", args: [from, to, location.href]})
+      .then(function(res) {if (res && res.error) throw new Error(res.error.message || res.error)})
+      .then(function() {
+        endRename("Đã thay «" + from + "» → «" + to + "» (" + count + " chỗ), lưu cho các trang sau");
+      }, function(err) {
+        endRename("Đã thay trên trang nhưng chưa lưu được (" + (err.message || err) + ")", true);
+      });
+  }
+
+  function endRename(message, isError) {
+    renameFrom = null;
+    bar.input.blur();
+    if (message) {
+      setText(message, isError);
+      showButtons(["original"]);
+      afterRename = setTimeout(function() {if (state == "translated" && renameFrom == null) showTranslation()}, 4000);
+    }
+    else showTranslation();
   }
 
   function saveChoice(choice) {
@@ -210,8 +304,9 @@
       }
       else {
         state = "translated";
-        setText("Đã dịch sang " + languageName(target) + " (" + seconds + " giây)");
+        setText("Đã dịch sang " + languageName(target) + " (" + seconds + " giây) · bôi đen tên để đổi");
         showButtons(["original"]);
+        watchSelection();
       }
     });
   }
@@ -240,7 +335,8 @@
   function showTranslation() {
     nodes.forEach(function(item) {if (item.translated != null) item.node.nodeValue = item.translated});
     state = "translated";
-    setText("Đã dịch sang " + languageName(target));
+    setText("Đã dịch sang " + languageName(target) + " · bôi đen tên để đổi");
     showButtons(["original"]);
+    watchSelection();
   }
 })();

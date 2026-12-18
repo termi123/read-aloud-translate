@@ -50,6 +50,11 @@
   "content_security_policy": "script-src 'self'; object-src 'self'",
   "content_scripts": [
     {
+      "matches": ["http://*/*", "https://*/*"],
+      "run_at": "document_idle",
+      "js": ["js/page-translate.js"]
+    },
+    {
       "matches": [
         "https://piper.ttstool.com/"
       ],
@@ -105,7 +110,8 @@
       "js/page-store.js",
       "js/document.js",
       "js/reader-manager.js",
-      "js/events.js"
+      "js/events.js",
+      "js/page-translate-bg.js"
     ],
     "persistent": true
   },

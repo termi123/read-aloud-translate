@@ -82,6 +82,12 @@ File mới (nạp trước `document.js`, theo thứ tự): `user-names.js` → 
 - Nút "Thử lại" (`#btnRetryTranslate`, chỉ hiện khi lỗi) → `retryTranslation` → `Doc.retryTranslation()`: dịch lại `pageSource` (phần đã dịch lấy từ LRU cache, chỉ phần lỗi gửi request), thay Speech và đọc tiếp ở cùng tỉ lệ vị trí; dịch đủ thì lưu PageStore.
 - Test: `tests/translate-fallback.test.js`.
 
+## Dịch trực tiếp trên trang (kiểu TWP, 18/12/2026) — chức năng riêng, không đụng code đọc/dịch cũ
+
+- `js/page-translate.js` (content script mọi trang http/https, `document_idle`): sau khi tải xong ~0.8 s, đoán ngôn ngữ (`i18n.detectLanguage` + tỉ lệ chữ Hán); khác `translateTarget` thì hiện thanh (shadow DOM đóng, thẻ `read-aloud-page-translate`, class `no-read-aloud` để không bị đọc): Dịch / Luôn dịch web này / Không hỏi web này / ×. Dịch = thay `nodeValue` từng text node (giữ khoảng trắng đầu/cuối), lô 3000 ký tự, 2 lô song song; "Bản gốc"/"Bản dịch" đổi qua lại; lỗi → "Thử lại" chỉ gửi phần chưa dịch. Chạy một lần, không MutationObserver.
+- `js/page-translate-bg.js`: `registerMessageListener("pageTranslate")` gọi `translator.translateTexts` (cùng bộ dịch, timeout, dự phòng, cache); trả `untranslated` (chỉ số phần lỗi) và giữ nguyên dòng ghi chú dịch của popup.
+- Lưu: `pageTranslateHosts = {host: "always"|"never"}`. Manifest thêm content script → khi cài/cập nhật Firefox hỏi quyền truy cập mọi trang.
+
 ## Lưu ý khi sửa
 
 - Nhánh `main` theo upstream; muốn cập nhật upstream thì thêm remote `https://github.com/Read-Aloud/read-aloud` (nhánh firefox) rồi rebase/merge `translate`.

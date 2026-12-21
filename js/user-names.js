@@ -1,6 +1,6 @@
 /**
  * Names the user replaced while reading (popup edit mode): rules {from, to} kept in storage "nameRules"
- * and applied to every page read afterwards (whole words, case-insensitive, longest first).
+ * and applied to every page read afterwards (whole words, case-insensitive, in the order they were made).
  */
 var UserNames = (function() {
   function escapeRe(s) {return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}
@@ -13,9 +13,14 @@ var UserNames = (function() {
 
   function valid(r) {return r && typeof r.from == "string" && r.from.trim() && typeof r.to == "string" && r.to.trim()}
 
-  /** apply the rules to texts; returns the same array when there is nothing to do */
+  /**
+   * apply the rules to texts, one after the other in the order they were made (the order of the list), each on
+   * the result of the ones before: a rule was made on text that already had the earlier ones applied ("Lin -> Linh"
+   * then "Linh Xi -> Linh Tịch"), so this gives what the user saw while reading. Returns the same array when there
+   * is nothing to do.
+   */
   function apply(texts, rules) {
-    rules = (rules || []).filter(valid).slice().sort(function(a, b) {return b.from.length - a.from.length});
+    rules = (rules || []).filter(valid);
     if (!rules.length) return texts;
     var res = rules.map(function(r) {return [pattern(r.from), r.to]});   // compiled once, not per paragraph
     return texts.map(function(t) {

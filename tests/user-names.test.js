@@ -2,9 +2,20 @@ const test = require('node:test')
 const assert = require('node:assert')
 const U = require('../js/user-names.js')
 
-test('rules replace whole words, ignore case and spacing, longest first', () => {
-  const rules = U.add(U.add([], 'Bai', 'Bạch'), 'Bai Youxin', 'Linh')
+test('rules replace whole words, ignore case and spacing', () => {
+  const rules = U.add(U.add([], 'Bai Youxin', 'Linh'), 'Bai', 'Bạch')
   assert.deepEqual(U.apply(['Bai Youxin gặp bai  youxin và Bai. Baidu thì không.'], rules), ['Linh gặp Linh và Bạch. Baidu thì không.'])
+})
+
+test('a rule made on text an earlier rule changed still works when the page is opened again', () => {
+  const raw = ['Lin Xi đi cùng Bai Youxin. Lin cười.']
+  let rules = [], seen = raw
+  for (const [f, t] of [['Lin', 'Linh'], ['Linh Xi', 'Linh Tịch'], ['Bai Youxin', 'Bạch Hữu Tâm']]) {
+    rules = U.add(rules, f, t)
+    seen = U.apply(seen, [{from: f, to: t}])   // what the reader does while reading
+  }
+  assert.deepEqual(seen, ['Linh Tịch đi cùng Bạch Hữu Tâm. Linh cười.'])
+  assert.deepEqual(U.apply(raw, rules), seen)   // opened again: same result
 })
 
 test('replacement text is used as is ($ is not special)', () => {

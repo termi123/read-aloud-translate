@@ -139,6 +139,16 @@
         <option value="html">Google dịch trang web (thử nghiệm)</option>
       </select>
 
+      <div><span>Dịch trang web</span></div>
+      <div>
+        <select id="page-translate-on" class="form-control">
+          <option value="true">Bật: hỏi khi mở trang tiếng nước ngoài</option>
+          <option value="false">Tắt: không hỏi, không tự dịch trang nào</option>
+        </select>
+        <small id="page-translate-hosts"></small>
+        <button type="button" id="reset-page-hosts" class="btn btn-sm btn-light" hidden>Xoá lựa chọn từng web</button>
+      </div>
+
       <div class="translate-visible"><span>Tên nhân vật</span></div>
       <div class="translate-visible">
         <small>Khi đang đọc, bấm ✏️ trên popup rồi bôi đen tên cần thay. Tên đã sửa được lưu lại và tự thay ở mọi trang đọc sau.</small><br>

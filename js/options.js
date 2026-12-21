@@ -211,6 +211,14 @@ Promise.all([
     .change(function() {saveSettings({translateSource: $(this).val()}).catch(console.error)})
   $("#translate-engine").val(settings.translateEngine || "gtx")
     .change(function() {saveSettings({translateEngine: $(this).val()}).catch(console.error)})
+  //translating the page in place (js/page-translate.js)
+  showPageHosts()
+  $("#page-translate-on").change(function() {
+    updateSettings({pageTranslateOff: $(this).val() == "false"}).then(showConfirmation).catch(console.error)
+  })
+  $("#reset-page-hosts").click(function() {
+    updateSettings({pageTranslateHosts: {}}).then(showPageHosts).then(showConfirmation).catch(console.error)
+  })
   $("#reset-names").click(function() {
     // second click confirms (no dialogs: they are not shown everywhere an options page can open)
     var btn = $(this)
@@ -620,6 +628,21 @@ function initSettingInfoPopup(buttonId, popupId, anchorId, labelKey) {
   document.getElementById("voices").addEventListener("change", close)
 }
 
+
+//the sites set to "Luôn dịch" or "Không hỏi" on the page-translate bar
+function showPageHosts() {
+  return getSettings(["pageTranslateOff", "pageTranslateHosts"]).then(function(settings) {
+    $("#page-translate-on").val(settings.pageTranslateOff ? "false" : "true")
+    var hosts = settings.pageTranslateHosts || {}
+    var always = Object.keys(hosts).filter(function(h) {return hosts[h] == "always"})
+    var never = Object.keys(hosts).filter(function(h) {return hosts[h] == "never"})
+    var parts = []
+    if (always.length) parts.push("Luôn tự dịch: " + always.join(", "))
+    if (never.length) parts.push("Không hỏi: " + never.join(", "))
+    $("#page-translate-hosts").text(parts.join(" · "))
+    $("#reset-page-hosts").prop("hidden", !parts.length)
+  })
+}
 
 //names replaced by hand while reading (js/user-names.js, storage "nameRules")
 function renderNames() {

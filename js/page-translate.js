@@ -9,7 +9,9 @@
  * aloud). On a translated page, selecting a name shows "Đổi tên": the new name is saved to the same list and
  * replaced on the page at once.
  *
- * Settings (storage.local): pageTranslateHosts = {"host": "always" | "never"}, translateTarget (shared, default vi).
+ * Settings (storage.local): pageTranslateOff (true: never ask, on any site), pageTranslateHosts =
+ * {"host": "always" | "never"}, translateTarget (shared, default vi). A site set to "always" shows "Thôi tự dịch" on
+ * the bar, which puts it back to asking; the options page can turn it all off or forget every site's choice.
  */
 (function() {
   if (window.__readAloudPageTranslate) return;
@@ -26,15 +28,18 @@
   var bar = null;               // {root, text, buttons}
   var nodes = [];               // [{node, original, translated}]
   var state = "idle";           // idle | translating | translated | original | failed
+  var auto = false;             // this site is set to "always"
 
   if (document.readyState == "complete") setTimeout(start, 800);
   else window.addEventListener("load", function() {setTimeout(start, 800)}, {once: true});
 
   function start() {
-    browser.storage.local.get(["pageTranslateHosts", "translateTarget"]).then(function(s) {
+    browser.storage.local.get(["pageTranslateOff", "pageTranslateHosts", "translateTarget"]).then(function(s) {
+      if (s.pageTranslateOff) return;
       target = s.translateTarget || "vi";
       var choice = (s.pageTranslateHosts || {})[host];
       if (choice == "never") return;
+      auto = choice == "always";
       return detectLanguage().then(function(lang) {
         if (!lang || sameLanguage(lang, target)) return;
         showBar(lang);
@@ -107,6 +112,7 @@
       "<input class='to' type='text' spellcheck='false' autocomplete='off' hidden>" +
       "<button class='main' data-do='apply' hidden>Áp dụng</button>" +
       "<button data-do='cancel' hidden>Huỷ</button>" +
+      "<a data-do='unalways' hidden>Thôi tự dịch web này</a>" +
       "<a data-do='never'>Không hỏi web này</a>" +
       "<button class='x' data-do='close' title='Đóng'>×</button>" +
       "</div>" +
@@ -143,7 +149,13 @@
 
   function onAction(what) {
     if (what == "translate") translate();
-    else if (what == "always") {saveChoice("always"); translate()}
+    else if (what == "always") {saveChoice("always"); auto = true; translate()}
+    else if (what == "unalways") {
+      saveChoice(null);
+      auto = false;
+      setText("Đã tắt tự dịch web này: lần sau sẽ hỏi trước");
+      showButtons(state == "original" ? ["again", "never"] : ["original", "never"]);
+    }
     else if (what == "retry") translate();
     else if (what == "original") showOriginal();
     else if (what == "again") showTranslation();
@@ -229,7 +241,8 @@
   function saveChoice(choice) {
     browser.storage.local.get("pageTranslateHosts").then(function(s) {
       var hosts = s.pageTranslateHosts || {};
-      hosts[host] = choice;
+      if (choice) hosts[host] = choice;
+      else delete hosts[host];
       return browser.storage.local.set({pageTranslateHosts: hosts});
     }).catch(console.error);
   }
@@ -300,15 +313,20 @@
       if (failed) {
         state = "failed";
         setText("Dịch lỗi " + failed + "/" + nodes.length + " đoạn (" + (lastError || "lỗi không rõ") + ")", true);
-        showButtons(done > 0 ? ["retry", "original"] : ["retry"]);
+        showButtons(withOff(done > 0 ? ["retry", "original"] : ["retry"]));
       }
       else {
         state = "translated";
         setText("Đã dịch sang " + languageName(target) + " (" + seconds + " giây) · bôi đen tên để đổi");
-        showButtons(["original"]);
+        showButtons(withOff(["original"]));
         watchSelection();
       }
     });
+  }
+
+  // the links that stop translating this site: "Thôi tự dịch" when it translates by itself, else "Không hỏi"
+  function withOff(names) {
+    return names.concat(auto ? ["unalways"] : ["never"]);
   }
 
   function sendTranslate(texts) {
@@ -329,14 +347,14 @@
     nodes.forEach(function(item) {if (item.translated != null) item.node.nodeValue = item.original});
     state = "original";
     setText("Đang xem bản gốc");
-    showButtons(["again"]);
+    showButtons(withOff(["again"]));
   }
 
   function showTranslation() {
     nodes.forEach(function(item) {if (item.translated != null) item.node.nodeValue = item.translated});
     state = "translated";
     setText("Đã dịch sang " + languageName(target) + " · bôi đen tên để đổi");
-    showButtons(["original"]);
+    showButtons(withOff(["original"]));
     watchSelection();
   }
 })();

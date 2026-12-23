@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const vm = require('node:vm')
 const fs = require('node:fs')
 
-async function openPopup(state, queryString) {
+async function openPopup(state, queryString, note) {
   const calls = []
   const handlers = {}
   let ready
@@ -42,12 +42,14 @@ async function openPopup(state, queryString) {
     bgPageInvoke: async (method, args) => {
       calls.push({method, args})
       if (method === 'getPlaybackState') return state
+      if (method === 'getTranslateNote') return note || null
     },
   })
   vm.runInContext(fs.readFileSync(require.resolve('../js/popup.js'), 'utf8'), context)
   context.updateButtons = async () => {}
   context.refreshSize = () => {}
   ready()
+  await new Promise(resolve => setImmediate(resolve))
   await new Promise(resolve => setImmediate(resolve))
   return JSON.parse(JSON.stringify(calls))
 }
@@ -58,6 +60,7 @@ for (const state of ['PLAYING', 'LOADING', 'PAUSED', 'STOPPED']) {
     assert.equal(calls.some(call => call.method === 'stop'), false)
     assert.deepEqual(calls, [
       {method: 'getPlaybackState'},
+      ...(state === 'PAUSED' ? [{method: 'getTranslateNote'}] : []),
       ...(['PAUSED', 'STOPPED'].includes(state) ? [{method: 'playTab', args: [42]}] : []),
     ])
   })
@@ -68,3 +71,8 @@ for (const state of ['PAUSED', 'STOPPED']) {
     assert.deepEqual(await openPopup(state, {tab: '42', autoplay: '0'}), [{method: 'getPlaybackState'}])
   })
 }
+
+test('a page held after a failed translation is not started by opening the popup', async () => {
+  const calls = await openPopup('PAUSED', {tab: '42'}, {text: 'Dịch lỗi', isError: true})
+  assert.deepEqual(calls, [{method: 'getPlaybackState'}, {method: 'getTranslateNote'}])
+})

@@ -501,6 +501,7 @@ function Doc(source, onEnd) {
   var pageTexts = null;   // the page as it is read (translated), for replaceWord
   var pageSource = null;  // {texts, page}: the same page before translation, for retryTranslation
   var translateFailed = false;   // the page being read has parts left untranslated
+  var heldAt = null;      // translation failed: the page is ready but not read until Play, from this text index
   var resumeAt = null;    // {page, index} saved last time this URL was read
   var lastSaved = null;    // "page:index" last written, to skip writes that change nothing
   var ready = Promise.resolve(source.getUri())
@@ -542,7 +543,14 @@ function Doc(source, onEnd) {
     return ready
       .then(function() {
         checkOpen();
-        if (activeSpeech) return activeSpeech.play();
+        if (activeSpeech) {
+          if (heldAt != null) {
+            var at = heldAt; heldAt = null;
+            translateNote("Đang đọc, phần dịch lỗi đọc bản gốc");
+            return activeSpeech.startAt(at);
+          }
+          return activeSpeech.play();
+        }
         else {
           return source.getCurrentIndex()
             .then(function(index) {currentIndex = index})
@@ -603,13 +611,13 @@ function Doc(source, onEnd) {
           checkOpen();
           if (activeSpeech) return;
           startSpeech(speech);
-          if (rewinded) activeSpeech.gotoEnd();
-          else if (resumeAt && resumeAt.page == currentIndex && resumeAt.index > 0) {
-            var at = resumeAt.index;
-            resumeAt = null;
-            return speech.startAt(at);
-          }
+          var at = 0;
+          if (rewinded) {activeSpeech.gotoEnd(); at = null}
+          else if (resumeAt && resumeAt.page == currentIndex && resumeAt.index > 0) at = resumeAt.index;
           resumeAt = null;
+          // part or all of the page is left untranslated: do not read on by itself, wait for Play or "Thử lại"
+          if (translateFailed) {heldAt = at == null ? Math.max(0, speech.getInfo().texts.length - 1) : at; return}
+          if (at) return speech.startAt(at);
           return activeSpeech.play();
         })
     }
@@ -617,6 +625,7 @@ function Doc(source, onEnd) {
 
   function startSpeech(speech) {
     activeSpeech = speech;
+    heldAt = null;
     // save at every new sentence/chunk (no timer: fewer wake-ups on phones)
     activeSpeech.onPosition = function() {if (activeSpeech === speech) savePosition()};
     activeSpeech.onEnd = function(err) {
@@ -688,6 +697,8 @@ function Doc(source, onEnd) {
           speech0.onEnd = null;
           speech0.stop();
           startSpeech(speech);
+          heldAt = null;
+          if (translateFailed) {heldAt = Math.max(0, index); return}   // still failing: wait for Play again
           return speech.startAt(Math.max(0, index));
         });
       })
@@ -710,6 +721,7 @@ function Doc(source, onEnd) {
   }
 
   function translatePage(texts, page, settings) {
+    translateFailed = false
     if (settings.translateEnabled === false) {   // on unless turned off
       translateNote(null)
       return Promise.resolve(texts)
@@ -730,6 +742,12 @@ function Doc(source, onEnd) {
         return translator.translateTexts(texts, settings)
           .then(function(res) {
             prefetchNext(settings)
+            if (res.failed) {
+              translateFailed = true
+              translateNote(res.failed == res.total
+                ? "Dịch lỗi (" + res.error + "): chưa đọc, bấm Thử lại hoặc ▶ để đọc bản gốc"
+                : "Dịch lỗi " + res.failed + "/" + res.total + " phần (" + res.error + "): chưa đọc, bấm Thử lại hoặc ▶", true)
+            }
             if (!res.translated) return texts
             var out = res.texts.filter(function(t) {return t && t.trim()})
             if (!out.length) return texts
@@ -740,7 +758,8 @@ function Doc(source, onEnd) {
       })
       .catch(function(err) {
         console.error("Translation failed, reading original text", err)
-        translateNote("Dịch lỗi (" + (err && err.message || err) + "): đọc bản gốc", true)
+        translateFailed = true
+        translateNote("Dịch lỗi (" + (err && err.message || err) + "): chưa đọc, bấm Thử lại hoặc ▶ để đọc bản gốc", true)
         return texts
       })
   }

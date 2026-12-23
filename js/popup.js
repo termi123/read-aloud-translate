@@ -110,7 +110,11 @@ $(function() {
       else {
         return bgPageInvoke("getPlaybackState")
           .then(function(state) {
-            if (queryString.autoplay != "0" && (state == "PAUSED" || state == "STOPPED")) $("#btnPlay").click()
+            if (queryString.autoplay == "0" || (state != "PAUSED" && state != "STOPPED")) return
+            if (state == "STOPPED") return $("#btnPlay").click()
+            // a page waiting after a failed translation is not started by opening the popup
+            return bgPageInvoke("getTranslateNote").catch(() => null)
+              .then(function(note) {if (!(note && note.isError)) $("#btnPlay").click()})
           })
       }
     })

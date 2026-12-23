@@ -164,7 +164,7 @@ test('reader does not render another tabs speech', async () => {
 })
 
 const documentScript = fs.readFileSync('js/document.js', 'utf8')
-function documentFixture({sourceReady = Promise.resolve({lang: 'en', detectedLang: 'en'}), voiceReady = Promise.resolve({voiceName: 'Test'})} = {}) {
+function documentFixture({sourceReady = Promise.resolve({lang: 'en', detectedLang: 'en'}), voiceReady = Promise.resolve({voiceName: 'Test'}), settings = {translateEnabled: false}, translator} = {}) {
   const calls = []
   const source = {
     ready: sourceReady, getUri: async () => 'test', close: () => calls.push('source-close'),
@@ -172,11 +172,11 @@ function documentFixture({sourceReady = Promise.resolve({lang: 'en', detectedLan
   }
   const context = vm.createContext({
     console: {log() {}}, brapi: {storage: {local: {set: async () => {}}}},
-    getSettings: async () => ({translateEnabled: false}), defaults: {rate: 1, pitch: 1, volume: 1}, config: {langMap: {}},
+    getSettings: async () => settings, translator, defaults: {rate: 1, pitch: 1, volume: 1}, config: {langMap: {}},
     truncateRepeatedChars: text => text, getSpeechVoice: () => voiceReady,
-    Speech: function() {this.play = () => calls.push('play'); this.stop = () => calls.push('stop'); this.getInfo = () => ({texts: [], position: {index: 0}})},
+    Speech: function() {this.play = () => calls.push('play'); this.startAt = i => calls.push('startAt:' + i); this.stop = () => calls.push('stop'); this.getInfo = () => ({texts: [], position: {index: 0}})},
     UserNames: {apply: texts => texts},
-    PageStore: {getPosition: async () => null, savePosition: async () => {}, clearPosition: async () => {}, getTranslation: async () => null, saveTranslation: async () => {}},
+    PageStore: {hash: () => 'h', getPosition: async () => null, savePosition: async () => {}, clearPosition: async () => {}, getTranslation: async () => null, saveTranslation: async () => {}},
   })
   vm.runInContext(documentScript.slice(documentScript.indexOf('function Doc(')), context)
   return {doc: new context.Doc(source, () => {}), calls}
@@ -251,3 +251,25 @@ for (const readyState of ['loading', 'complete']) {
     await promise
   })
 }
+
+for (const failed of [1, 2]) {
+  test(`a page with ${failed}/2 parts left untranslated waits for Play instead of reading by itself`, async () => {
+    const notes = []
+    const translator = {
+      setNote: (text, isError) => notes.push({text, isError}),
+      translateTexts: async texts => ({texts: texts.map(t => 'vi ' + t), translated: failed < 2, failed, total: 2, error: 'timeout'}),
+    }
+    const f = documentFixture({settings: {}, translator})
+    await f.doc.play()
+    assert.deepEqual(f.calls, [])
+    assert.equal(notes.at(-1).isError, true)
+    await f.doc.play()
+    assert.deepEqual(f.calls, ['startAt:0'])
+  })
+}
+test('a fully translated page is read at once', async () => {
+  const translator = {setNote() {}, translateTexts: async texts => ({texts: texts.map(t => 'vi ' + t), translated: true, failed: 0, total: 1, error: null})}
+  const f = documentFixture({settings: {}, translator})
+  await f.doc.play()
+  assert.deepEqual(f.calls, ['play'])
+})
